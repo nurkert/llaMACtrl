@@ -73,11 +73,11 @@ nonisolated extension LocalModel {
         return mapped.isEmpty ? "modell" : mapped
     }
 
-    /// A new model starts as a server model: loaded until stopped, with a Q8 KV cache.
+    /// A new model starts as a server model: loaded until stopped, with a full-precision KV cache,
+    /// since a quantized cache turns off the fused attention on Metal and halves prompt speed.
     /// Settings that depend on the model itself are added by `ModelSettings.apply`.
     static func defaultPreset(path: String) -> [(key: String, value: String)] {
         [("model", path), ("ctx-size", "32768"), ("flash-attn", "on"),
-         ("n-gpu-layers", "99"), ("parallel", "1"),
-         ("cache-type-k", "q8_0"), ("cache-type-v", "q8_0")]
+         ("n-gpu-layers", "99"), ("parallel", "1")]
     }
 }

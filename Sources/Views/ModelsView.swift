@@ -241,6 +241,10 @@ private struct ModelSettingsSheet: View {
                     Picker("KV-Cache", selection: $settings.cache) {
                         ForEach(CacheType.allCases) { Text($0.label).tag($0) }
                     }
+                    if settings.cache != .f16 {
+                        Text("Ein komprimierter Cache spart Speicher, schaltet auf dem Mac aber die schnelle Attention ab: Prompts laufen etwa halb so schnell.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                     if info?.hasTable == true || settings.tableOnDisk {
                         Toggle("N-Gram-Tabelle von der SSD lesen", isOn: $settings.tableOnDisk)
                     }
@@ -311,7 +315,7 @@ private struct MemoryBreakdown: View {
         switch verdict {
         case .fits: "Passt in den GPU-Speicher"
         case .tight: "Passt knapp, wenig Reserve"
-        case .tooLarge: "Passt nicht: kleinerer Kontext, Q8-Cache oder höhere GPU-Grenze unter Betrieb"
+        case .tooLarge: "Passt nicht: kleinerer Kontext, komprimierter Cache oder höhere GPU-Grenze unter Betrieb"
         }
     }
 

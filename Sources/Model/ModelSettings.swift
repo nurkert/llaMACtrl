@@ -12,9 +12,9 @@ nonisolated enum CacheType: String, CaseIterable, Identifiable, Sendable {
 
     var label: String {
         switch self {
-        case .f16: "F16 (voll)"
-        case .q8_0: "Q8 (halb, kaum Verlust)"
-        case .q4_0: "Q4 (viertel, spürbarer Verlust)"
+        case .f16: "F16 (voll, am schnellsten)"
+        case .q8_0: "Q8 (halb, langsamer)"
+        case .q4_0: "Q4 (viertel, langsamer, Verlust)"
         }
     }
 
@@ -44,7 +44,7 @@ nonisolated struct ModelSettings: Equatable, Sendable {
     static let contextChoices = [8192, 16384, 32768, 65536, 131_072, 262_144, 524_288, 1_048_576]
     static let idleChoices: [Int?] = [nil, 600, 1800, 3600]
 
-    init(contextPerSlot: Int = 32768, slots: Int = 1, draftTokens: Int? = nil, cache: CacheType = .q8_0,
+    init(contextPerSlot: Int = 32768, slots: Int = 1, draftTokens: Int? = nil, cache: CacheType = .f16,
          idleSeconds: Int? = nil, tableOnDisk: Bool = false) {
         self.contextPerSlot = contextPerSlot
         self.slots = slots
