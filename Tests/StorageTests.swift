@@ -31,7 +31,7 @@ import Testing
     @Test func `import hard-links the file and registers a preset`() async throws {
         let source = try makeGGUF(named: "Test Modell.gguf")
         try await ModelLibrary.importFile(from: source)
-        try ModelLibrary.register(file: Paths.models.appending(path: "Test Modell.gguf"))
+        try await ModelLibrary.register(file: Paths.models.appending(path: "Test Modell.gguf"))
 
         let imported = Paths.models.appending(path: "Test Modell.gguf")
         let links = try FileManager.default.attributesOfItem(atPath: imported.path)[.referenceCount] as? Int
@@ -56,12 +56,12 @@ import Testing
 
     @Test func `settings switch MTP on and off`() throws {
         let model = try #require(try ModelLibrary.list().first)
-        try ModelLibrary.update(model, contextSize: 4096, draftTokens: 4)
+        try ModelLibrary.update(model, settings: ModelSettings(contextPerSlot: 4096, draftTokens: 4))
         var updated = try #require(try ModelLibrary.list().first)
         #expect(updated.contextSize == 4096)
         #expect(updated.draftTokens == 4)
 
-        try ModelLibrary.update(updated, contextSize: 4096, draftTokens: nil)
+        try ModelLibrary.update(updated, settings: ModelSettings(contextPerSlot: 4096, draftTokens: nil))
         updated = try #require(try ModelLibrary.list().first)
         #expect(updated.draftTokens == nil)
         #expect(!(try String(contentsOf: Paths.presets, encoding: .utf8)).contains("spec-"))
@@ -70,7 +70,7 @@ import Testing
     @Test func `deleting moves the file to the Trash and drops the preset`() async throws {
         let source = try makeGGUF(named: "loeschen.gguf")
         try await ModelLibrary.importFile(from: source)
-        try ModelLibrary.register(file: Paths.models.appending(path: "loeschen.gguf"))
+        try await ModelLibrary.register(file: Paths.models.appending(path: "loeschen.gguf"))
         let model = try #require(try ModelLibrary.list().first { $0.id == "loeschen" })
 
         try ModelLibrary.delete(model)

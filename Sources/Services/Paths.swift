@@ -18,6 +18,9 @@ nonisolated enum Paths {
     static var keys: URL { root.appending(path: ".router-key") }
     static var log: URL { root.appending(path: "router.log") }
     static var pid: URL { root.appending(path: "router.pid") }
+    // The launchd daemon runs this script while the flag file exists.
+    static var serviceScript: URL { root.appending(path: "server.sh") }
+    static var serviceFlag: URL { root.appending(path: "server.enabled") }
     static var piAuth: URL { home.appending(path: ".pi/agent/auth.json") }
 
     // GUI apps do not inherit the shell PATH.

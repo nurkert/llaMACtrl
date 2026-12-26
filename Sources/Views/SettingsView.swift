@@ -13,8 +13,13 @@ struct SettingsView: View {
         Form {
             Section {
                 Toggle("Server beim Öffnen der App starten", isOn: $model.startsWithApp)
+                    .disabled(model.usesService)
             } footer: {
-                Text("Beim Beenden der App stoppt auch der Server. Das Fenster zu schließen lässt ihn weiterlaufen, er bleibt in der Menüleiste.")
+                if model.usesService {
+                    Text("Der Server läuft als Systemdienst und startet mit dem Mac. Einstellen unter Betrieb.")
+                } else {
+                    Text("Beim Beenden der App stoppt auch der Server. Das Fenster zu schließen lässt ihn weiterlaufen, er bleibt in der Menüleiste.")
+                }
             }
 
             Section("Auf diesem Mac") {

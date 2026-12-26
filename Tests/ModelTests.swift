@@ -108,8 +108,18 @@ model = /x/b.gguf
 
 @Suite struct ShardNameTests {
     @Test func `the shard counter is not part of the title`() {
-        let name = LocalModel.split("Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002")
-        #expect(name.title == "Qwen4 35B A3B UD")
+        let name = LocalModel.split("Qwen4-35B-A3B-Q4_K_M-00001-of-00002")
+        #expect(name.title == "Qwen4 35B A3B")
         #expect(name.quantization == "Q4_K_M")
+    }
+
+    @Test func `Unsloth's dynamic quantizations keep their UD prefix`() {
+        let name = LocalModel.split("Qwen4-35B-A3B-UD-Q6_K_XL-00001-of-00002")
+        #expect(name.title == "Qwen4 35B A3B")
+        #expect(name.quantization == "UD-Q6_K_XL")
+    }
+
+    @Test func `the preset name of a split model has no shard counter`() {
+        #expect(LocalModel.presetName(for: "Qwen4-35B-A3B-UD-Q6_K_XL-00001-of-00002.gguf") == "qwen4-35b-a3b-ud-q6_k_xl")
     }
 }

@@ -132,7 +132,8 @@ private struct FactsRow: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            Fact(value: item.contextSize.map { "\($0 / 1024)K" } ?? "–", label: "Kontext")
+            Fact(value: ModelSettings.contextLabel(item.contextSize),
+                 label: item.settings.slots > 1 ? "Kontext · \(item.settings.slots) parallel" : "Kontext")
             Divider().frame(height: 30)
             Fact(value: item.draftTokens.map { "×\($0)" } ?? "Aus", label: "MTP")
             Divider().frame(height: 30)

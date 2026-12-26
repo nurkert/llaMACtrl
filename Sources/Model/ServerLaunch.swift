@@ -1,0 +1,145 @@
+//
+//  ServerLaunch.swift
+//  How llama-server is started: by the app as a child process, or by launchd as a daemon.
+//
+//  The daemon runs as the user, never as root. It starts ~/llm-local/server.sh,
+//  which the app rewrites before every start, so changing the port or the binary
+//  needs no admin password: only installing and removing the daemon does.
+//  launchd keeps the server alive while ~/llm-local/server.enabled exists; the
+//  app switches the server on and off by creating and deleting that file.
+//
+
+import Foundation
+
+nonisolated enum ServerCommand {
+    /// The arguments the router starts with, the same for both ways of running it.
+    static func arguments(host: String, port: Int) -> [String] {
+        ["--models-preset", Paths.presets.path, "--models-max", "1",
+         "--host", host, "--port", String(port),
+         "--api-key-file", Paths.keys.path]
+    }
+
+    /// The script launchd runs. It records its pid (exec keeps it) and appends to the log,
+    /// so the app finds and watches the daemon's server the same way as its own.
+    static func script(binary: URL, arguments: [String]) -> String {
+        """
+        #!/bin/sh
+        # Written by Llama Control before every start; changes made here are overwritten.
+        exec >>\(Shell.quote(Paths.log.path)) 2>&1
+        echo "$$" >\(Shell.quote(Paths.pid.path))
+        exec \(([binary.path] + arguments).map(Shell.quote).joined(separator: " "))
+
+        """
+    }
+}
+
+nonisolated enum Shell {
+    /// Single quotes keep every character literal; an embedded quote is closed, escaped and reopened.
+    static func quote(_ text: String) -> String {
+        "'" + text.replacingOccurrences(of: "'", with: #"'\''"#) + "'"
+    }
+}
+
+/// A launchd daemon of this app: its label, its plist, and the admin commands that put it in place.
+nonisolated struct LaunchDaemon: Equatable, Sendable {
+    let label: String
+    let properties: [String: PropertyValue]
+
+    var plistURL: URL { URL(filePath: "/Library/LaunchDaemons/\(label).plist") }
+    var isInstalled: Bool { FileManager.default.fileExists(atPath: plistURL.path) }
+
+    func plist() throws -> Data {
+        var dictionary = properties.mapValues(\.object)
+        dictionary["Label"] = label
+        return try PropertyListSerialization.data(fromPropertyList: dictionary, format: .xml, options: 0)
+    }
+
+    /// Copies a prepared plist into place, owned by root, and loads it. An older copy is unloaded first.
+    func installCommand(from staged: URL) -> String {
+        [
+            "/bin/launchctl bootout system/\(label) 2>/dev/null",
+            "/usr/bin/install -o root -g wheel -m 644 \(Shell.quote(staged.path)) \(Shell.quote(plistURL.path))",
+            "/bin/launchctl bootstrap system \(Shell.quote(plistURL.path))",
+        ].joined(separator: "; ")
+    }
+
+    var removeCommand: String {
+        "/bin/launchctl bootout system/\(label) 2>/dev/null; /bin/rm -f \(Shell.quote(plistURL.path))"
+    }
+}
+
+/// The plist values this app writes; plain enough to compare in tests.
+nonisolated enum PropertyValue: Equatable, Sendable {
+    case string(String)
+    case int(Int)
+    case bool(Bool)
+    case array([PropertyValue])
+    case dictionary([String: PropertyValue])
+
+    var object: Any {
+        switch self {
+        case .string(let value): value
+        case .int(let value): value
+        case .bool(let value): value
+        case .array(let values): values.map(\.object)
+        case .dictionary(let values): values.mapValues(\.object)
+        }
+    }
+}
+
+nonisolated extension LaunchDaemon {
+    static let serverLabel = "com.github.nurkert.llama-control.server"
+    static let gpuLimitLabel = "com.github.nurkert.llama-control.gpu-limit"
+
+    /// The server daemon. Interactive keeps macOS from treating it as background work
+    /// and parking it on the efficiency cores.
+    static func server(user: String = NSUserName()) -> LaunchDaemon {
+        LaunchDaemon(label: serverLabel, properties: [
+            "UserName": .string(user),
+            "ProgramArguments": .array([.string("/bin/sh"), .string(Paths.serviceScript.path)]),
+            "KeepAlive": .dictionary(["PathState": .dictionary([Paths.serviceFlag.path: .bool(true)])]),
+            "ThrottleInterval": .int(10),
+            "ProcessType": .string("Interactive"),
+            "WorkingDirectory": .string(Paths.root.path),
+            "EnvironmentVariables": .dictionary([
+                "HOME": .string(Paths.home.path),
+                "PATH": .string("/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"),
+            ]),
+        ])
+    }
+
+    /// Sets the GPU memory limit at every boot; the sysctl itself does not survive a restart.
+    static func gpuLimit(megabytes: Int) -> LaunchDaemon {
+        LaunchDaemon(label: gpuLimitLabel, properties: [
+            "ProgramArguments": .array([.string("/usr/sbin/sysctl"), .string("iogpu.wired_limit_mb=\(megabytes)")]),
+            "RunAtLoad": .bool(true),
+        ])
+    }
+}
+
+/// The one-time system changes for a Mac that serves models around the clock.
+nonisolated enum ServerSetup {
+    /// No system sleep, disks stay up, restart after a power failure, wake for network access.
+    /// The display may still sleep: nobody looks at it.
+    static let powerCommand = "/usr/bin/pmset -a sleep 0 disksleep 0 autorestart 1 womp 1"
+
+    static func command(gpuLimit megabytes: Int, staged: URL) -> String {
+        [
+            "/usr/sbin/sysctl iogpu.wired_limit_mb=\(megabytes)",
+            LaunchDaemon.gpuLimit(megabytes: megabytes).installCommand(from: staged),
+            powerCommand,
+        ].joined(separator: "; ")
+    }
+
+    /// Back to the macOS default for the GPU limit. Power settings stay as they are.
+    static var resetGPULimitCommand: String {
+        LaunchDaemon.gpuLimit(megabytes: 0).removeCommand + "; /usr/sbin/sysctl iogpu.wired_limit_mb=0"
+    }
+
+    /// What is left for the GPU when macOS keeps about 5 GB for itself; never below its own default of three quarters.
+    static func recommendedGPULimit(totalMemory: Int64) -> Int {
+        let total = Int(totalMemory / 1_048_576)
+        let limit = (total - 5 * 1024) / 512 * 512
+        return max(limit, total * 3 / 4)
+    }
+}

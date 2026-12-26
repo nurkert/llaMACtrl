@@ -1,10 +1,14 @@
 //
 //  ServerController.swift
-//  Owns the llama-server router process.
+//  Runs the llama-server router, in one of two ways.
 //
-//  The router is a plain child of the app, not a launchd job: it runs while the
+//  Without the daemon the router is a plain child of the app: it runs while the
 //  app does and nothing restarts it behind the user's back. router.pid lets a
 //  relaunched app pick up a server it did not start, for example after a crash.
+//
+//  With the daemon installed, launchd owns the router: it starts at boot without
+//  a login, survives the app and comes back after a crash. The app then only
+//  switches it on and off (see ServerLaunch.swift) and watches it.
 //
 
 import Darwin
@@ -22,20 +26,38 @@ enum ServerState: Equatable {
 final class ServerController {
     private(set) var state = ServerState.stopped
     private(set) var statuses: [String: ModelStatus] = [:]
+    /// True while launchd owns the server.
+    private(set) var usesService = false
 
     private var pid: pid_t?
     private var process: Process?
     private var polling: Task<Void, Never>?
     private var runningSince: Date?
+    private var startingSince: Date?
 
     /// Called when a server that had been up for a while ends without the app asking it to.
     /// One that dies right after starting is left failed, so a broken setup cannot loop.
+    /// Only for the app's own process: launchd restarts the daemon by itself.
     var onUnexpectedExit: (() -> Void)?
 
+    // MARK: Mode
+
+    /// Hands the server to launchd or takes it back. The caller stops a running server first.
+    func useService(_ enabled: Bool, client: RouterClient) {
+        polling?.cancel()
+        polling = nil
+        usesService = enabled
+        if enabled {
+            watchService(client: client)
+        } else {
+            clear()
+            state = .stopped
+        }
+    }
+
     func adoptExistingServer(client: RouterClient) {
-        guard let text = try? String(contentsOf: Paths.pid, encoding: .utf8),
-              let pid = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)),
-              Self.isRouter(pid) else {
+        guard !usesService else { return }
+        guard let pid = Self.routerPID() else {
             try? FileManager.default.removeItem(at: Paths.pid)
             return
         }
@@ -44,8 +66,28 @@ final class ServerController {
         startPolling(client: client)
     }
 
+    // MARK: Start and stop
+
     func start(host: String, port: Int, client: RouterClient) async {
         guard !state.isActive else { return }
+        if usesService {
+            await startService(host: host, port: port, client: client)
+        } else {
+            await startProcess(host: host, port: port, client: client)
+        }
+    }
+
+    func stop() async {
+        if usesService {
+            await stopService()
+        } else {
+            await stopProcess()
+        }
+    }
+
+    // MARK: The app's own process
+
+    private func startProcess(host: String, port: Int, client: RouterClient) async {
         state = .starting
         do {
             guard let binary = Paths.serverBinary else { throw AppError.binaryMissing }
@@ -55,9 +97,7 @@ final class ServerController {
             defer { try? log.close() }
             let process = Process()
             process.executableURL = binary
-            process.arguments = ["--models-preset", Paths.presets.path, "--models-max", "1",
-                                 "--host", host, "--port", String(port),
-                                 "--api-key-file", Paths.keys.path]
+            process.arguments = ServerCommand.arguments(host: host, port: port)
             process.standardOutput = log
             process.standardError = log
             process.terminationHandler = { [weak self] finished in
@@ -83,11 +123,11 @@ final class ServerController {
             }
             try? await Task.sleep(for: .milliseconds(200))
         }
-        await stop()
+        await stopProcess()
         state = .failed("Der Server wurde nicht bereit. Details stehen im Log.")
     }
 
-    func stop() async {
+    private func stopProcess() async {
         polling?.cancel()
         polling = nil
         guard let pid else {
@@ -95,15 +135,7 @@ final class ServerController {
             return
         }
         state = .stopping
-        kill(pid, SIGTERM)
-        // The router shuts its model instance down itself; a loaded model takes a moment.
-        for _ in 0..<75 where kill(pid, 0) == 0 {
-            try? await Task.sleep(for: .milliseconds(200))
-        }
-        if kill(pid, 0) == 0 {
-            Self.killChildren(of: pid)
-            kill(pid, SIGKILL)
-        }
+        await Self.terminate(pid)
         clear()
         state = .stopped
     }
@@ -120,14 +152,6 @@ final class ServerController {
             state = .failed("Der Server wurde beendet (Status \(status)). Details stehen im Log.")
             if uptime >= 60 { onUnexpectedExit?() }
         }
-    }
-
-    private func clear() {
-        runningSince = nil
-        pid = nil
-        process = nil
-        statuses = [:]
-        try? FileManager.default.removeItem(at: Paths.pid)
     }
 
     private func startPolling(client: RouterClient) {
@@ -148,6 +172,106 @@ final class ServerController {
         polling = nil
         clear()
         state = .stopped
+    }
+
+    // MARK: The launchd daemon
+
+    private func startService(host: String, port: Int, client: RouterClient) async {
+        state = .starting
+        startingSince = .now
+        do {
+            guard let binary = Paths.serverBinary else { throw AppError.binaryMissing }
+            if Self.routerPID() == nil, await client.isResponding() { throw AppError.portBusy("\(host):\(port)") }
+            let script = ServerCommand.script(binary: binary, arguments: ServerCommand.arguments(host: host, port: port))
+            try script.write(to: Paths.serviceScript, atomically: true, encoding: .utf8)
+            // launchd starts the job as soon as the flag exists.
+            guard FileManager.default.createFile(atPath: Paths.serviceFlag.path, contents: nil) else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+        } catch {
+            state = .failed(error.localizedDescription)
+            return
+        }
+        // The watcher reports the outcome; waiting here keeps start() meaning "started".
+        for _ in 0..<150 where state == .starting {
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+    }
+
+    private func stopService() async {
+        state = .stopping
+        // Without the flag launchd leaves the job down once it exits.
+        try? FileManager.default.removeItem(at: Paths.serviceFlag)
+        if let pid = Self.routerPID() { await Self.terminate(pid) }
+        pid = nil
+        statuses = [:]
+        state = .stopped
+    }
+
+    private func watchService(client: RouterClient) {
+        polling = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.checkService(client: client)
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+    }
+
+    private func checkService(client: RouterClient) async {
+        guard state != .stopping else { return }
+        let enabled = FileManager.default.fileExists(atPath: Paths.serviceFlag.path)
+        pid = Self.routerPID()
+        if pid != nil, await client.isHealthy() {
+            if state != .running { runningSince = .now }
+            state = .running
+            startingSince = nil
+            if let statuses = try? await client.modelStatuses() { self.statuses = statuses }
+            return
+        }
+        statuses = [:]
+        guard enabled else {
+            if state != .starting { state = .stopped }
+            return
+        }
+        // Switched on but not answering: launchd is (re)starting it, or it keeps failing.
+        let since = startingSince ?? .now
+        startingSince = since
+        if Date.now.timeIntervalSince(since) > 90 {
+            state = .failed("Der Dienst startet nicht. Details stehen im Log.")
+        } else if state != .starting {
+            state = .starting
+        }
+    }
+
+    // MARK: Helpers
+
+    private func clear() {
+        runningSince = nil
+        startingSince = nil
+        pid = nil
+        process = nil
+        statuses = [:]
+        try? FileManager.default.removeItem(at: Paths.pid)
+    }
+
+    /// The router recorded in router.pid, if that process is still a router.
+    private static func routerPID() -> pid_t? {
+        guard let text = try? String(contentsOf: Paths.pid, encoding: .utf8),
+              let pid = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)),
+              isRouter(pid) else { return nil }
+        return pid
+    }
+
+    /// SIGTERM first: the router shuts its model instance down itself, and a loaded model takes a moment.
+    private static func terminate(_ pid: pid_t) async {
+        kill(pid, SIGTERM)
+        for _ in 0..<75 where kill(pid, 0) == 0 {
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        if kill(pid, 0) == 0 {
+            killChildren(of: pid)
+            kill(pid, SIGKILL)
+        }
     }
 
     private static func openLog() throws -> FileHandle {

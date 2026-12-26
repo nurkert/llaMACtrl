@@ -20,63 +20,89 @@ nonisolated enum ModelLibrary {
         let presets = document.sections.compactMap { section -> LocalModel? in
             guard let path = document.value("model", in: section) else { return nil }
             let url = URL(filePath: path)
-            return LocalModel(id: section, fileURL: url, fileSize: size(of: url),
-                              contextSize: document.value("ctx-size", in: section).flatMap(Int.init),
-                              draftTokens: document.value("spec-type", in: section) == nil
-                                  ? nil : document.value("spec-draft-n-max", in: section).flatMap(Int.init),
+            return LocalModel(id: section, fileURL: url, fileSize: size(ofModel: url),
+                              settings: ModelSettings(document: document, section: section),
                               hasVision: document.value("mmproj", in: section) != nil)
         }
         return presets.sorted { $0.id < $1.id }
     }
 
     // Plain files in the folder that no preset points at, for example after a manual copy.
+    // Of a split model only the first shard is listed: it stands for the whole model.
     static func unregisteredFiles(known: [LocalModel]) -> [URL] {
         let files = (try? FileManager.default.contentsOfDirectory(at: Paths.models, includingPropertiesForKeys: nil)) ?? []
         let knownPaths = Set(known.map(\.fileURL.standardizedFileURL.path))
         return files.filter {
             $0.pathExtension.lowercased() == "gguf"
                 && !$0.lastPathComponent.lowercased().hasPrefix("mmproj")
+                && !isLaterShard($0)
                 && !knownPaths.contains($0.standardizedFileURL.path)
         }
+        .sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
+
+    static func isLaterShard(_ url: URL) -> Bool {
+        guard let match = url.lastPathComponent.firstMatch(of: /-(\d{5})-of-\d{5}\.gguf$/) else { return false }
+        return Int(match.1) != 1
     }
 
     // A hard link is instant and costs no disk space; other volumes fall back to a copy.
+    // The other shards of a split model come along.
     @concurrent
     static func importFile(from source: URL) async throws {
         guard isGGUF(source) else { throw AppError.notGGUF(source.lastPathComponent) }
-        let destination = Paths.models.appending(path: source.lastPathComponent)
-        guard !FileManager.default.fileExists(atPath: destination.path) else {
-            throw AppError.alreadyExists(source.lastPathComponent)
-        }
         try FileManager.default.createDirectory(at: Paths.models, withIntermediateDirectories: true)
-        do {
-            try FileManager.default.linkItem(at: source, to: destination)
-        } catch {
-            try FileManager.default.copyItem(at: source, to: destination)
+        for file in [source] + GGUFReader.otherShards(of: source) {
+            let destination = Paths.models.appending(path: file.lastPathComponent)
+            guard !FileManager.default.fileExists(atPath: destination.path) else {
+                throw AppError.alreadyExists(file.lastPathComponent)
+            }
+            do {
+                try FileManager.default.linkItem(at: file, to: destination)
+            } catch {
+                try FileManager.default.copyItem(at: file, to: destination)
+            }
         }
     }
 
-    static func register(file: URL) throws {
+    /// Adds a preset for the file. When its header can be read, the preset fits the model:
+    /// a context it supports, MTP when it has a prediction head, the n-gram table on the SSD.
+    @concurrent
+    static func register(file: URL) async throws {
+        let info = try? await GGUFReader.read(file)
+        let name = LocalModel.presetName(for: file.lastPathComponent)
         var document = try loadDocument()
-        document.addSection(LocalModel.presetName(for: file.lastPathComponent),
-                            values: LocalModel.defaultPreset(path: file.path))
+        document.addSection(name, values: LocalModel.defaultPreset(path: file.path))
+        if let info {
+            var settings = ModelSettings(document: document, section: name)
+            settings.contextPerSlot = min(info.contextLength ?? settings.contextPerSlot, settings.contextPerSlot)
+            if (info.integer("nextn_predict_layers") ?? 0) > 0 { settings.draftTokens = 2 }
+            settings.tableOnDisk = info.hasTable
+            settings.apply(to: &document, section: name)
+        }
         try save(document)
     }
 
     static func delete(_ model: LocalModel) throws {
-        if model.fileExists {
-            try FileManager.default.trashItem(at: model.fileURL, resultingItemURL: nil)
+        for file in [model.fileURL] + GGUFReader.otherShards(of: model.fileURL)
+        where FileManager.default.fileExists(atPath: file.path) {
+            try FileManager.default.trashItem(at: file, resultingItemURL: nil)
         }
         var document = try loadDocument()
         document.removeSection(model.id)
         try save(document)
     }
 
-    static func update(_ model: LocalModel, contextSize: Int, draftTokens: Int?) throws {
+    static func update(_ model: LocalModel, settings: ModelSettings) throws {
         var document = try loadDocument()
-        document.set("ctx-size", to: String(contextSize), in: model.id)
-        document.setDraftTokens(draftTokens, in: model.id)
+        settings.apply(to: &document, section: model.id)
         try save(document)
+    }
+
+    /// The first file and every other shard; nil when the first is missing.
+    static func size(ofModel url: URL) -> Int64? {
+        guard let first = size(of: url) else { return nil }
+        return GGUFReader.otherShards(of: url).reduce(first) { $0 + (size(of: $1) ?? 0) }
     }
 
     private static func size(of url: URL) -> Int64? {

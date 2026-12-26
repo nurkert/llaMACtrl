@@ -16,6 +16,10 @@ final class AppModel {
     private(set) var piKey: String?
     private(set) var needsRestart = false
     private(set) var isImporting = false
+    /// Memory, power settings and the installed daemons; nil until first read.
+    private(set) var system: SystemInfo?
+    /// Set while an admin change is in progress.
+    private(set) var isChangingSystem = false
     /// While set, the server stays down: the measurement needs the memory for itself.
     var isOptimizing = false
     /// The page the main window shows.
@@ -111,11 +115,87 @@ final class AppModel {
         """
     }
 
+    var usesService: Bool { server.usesService }
+
     func launch() async {
         reload()
-        server.adoptExistingServer(client: client)
-        if startsWithApp, !server.state.isActive { await start() }
+        await refreshSystem()
+        if system?.serviceInstalled == true {
+            // launchd decides whether it runs; the app only watches.
+            server.useService(true, client: client)
+        } else {
+            server.adoptExistingServer(client: client)
+            if startsWithApp, !server.state.isActive { await start() }
+        }
         syncTunnel()
+    }
+
+    func refreshSystem() async {
+        system = await SystemInfo.read()
+    }
+
+    // MARK: Daemon and system
+
+    /// Hands the server to launchd: from now on it starts at boot, also without a login,
+    /// and keeps running when the app quits.
+    func installService() async {
+        await changeSystem {
+            guard Paths.serverBinary != nil else { throw AppError.binaryMissing }
+            let wasActive = server.state.isActive
+            await server.stop()
+            let daemon = LaunchDaemon.server()
+            let staged = try Admin.stage(daemon)
+            defer { try? FileManager.default.removeItem(at: staged) }
+            try await Admin.run(daemon.installCommand(from: staged),
+                                prompt: "Llama Control möchte den Server als Systemdienst einrichten.")
+            server.useService(true, client: client)
+            if wasActive || primaryModel != nil { await start() }
+        }
+    }
+
+    /// Back to a server that lives and dies with the app.
+    func removeService() async {
+        await changeSystem {
+            let wasActive = server.state.isActive
+            await server.stop()
+            try await Admin.run(LaunchDaemon.server().removeCommand,
+                                prompt: "Llama Control möchte den Server-Dienst entfernen.")
+            try? FileManager.default.removeItem(at: Paths.serviceScript)
+            server.useService(false, client: client)
+            if wasActive { await start() }
+        }
+    }
+
+    /// Raises the GPU memory limit (also after every restart) and switches system sleep off.
+    func prepareMac(gpuLimit megabytes: Int) async {
+        await changeSystem {
+            let staged = try Admin.stage(LaunchDaemon.gpuLimit(megabytes: megabytes))
+            defer { try? FileManager.default.removeItem(at: staged) }
+            try await Admin.run(ServerSetup.command(gpuLimit: megabytes, staged: staged),
+                                prompt: "Llama Control möchte den Mac als Server einrichten.")
+            needsRestart = server.state == .running
+        }
+    }
+
+    func resetGPULimit() async {
+        await changeSystem {
+            try await Admin.run(ServerSetup.resetGPULimitCommand,
+                                prompt: "Llama Control möchte die GPU-Grenze zurücksetzen.")
+            needsRestart = server.state == .running
+        }
+    }
+
+    private func changeSystem(_ work: () async throws -> Void) async {
+        isChangingSystem = true
+        defer { isChangingSystem = false }
+        do {
+            try await work()
+        } catch is CancellationError {
+            // The user closed the password prompt.
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        await refreshSystem()
     }
 
     func reload() {
@@ -168,14 +248,14 @@ final class AppModel {
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         await attemptAsync {
             try await ModelLibrary.importFile(from: url)
-            try ModelLibrary.register(file: Paths.models.appending(path: url.lastPathComponent))
+            try await ModelLibrary.register(file: Paths.models.appending(path: url.lastPathComponent))
             configChanged()
         }
     }
 
-    func register(_ file: URL) {
-        attempt {
-            try ModelLibrary.register(file: file)
+    func register(_ file: URL) async {
+        await attemptAsync {
+            try await ModelLibrary.register(file: file)
             configChanged()
         }
     }
@@ -187,9 +267,9 @@ final class AppModel {
         }
     }
 
-    func update(_ model: LocalModel, contextSize: Int, draftTokens: Int?) {
+    func update(_ model: LocalModel, settings: ModelSettings) {
         attempt {
-            try ModelLibrary.update(model, contextSize: contextSize, draftTokens: draftTokens)
+            try ModelLibrary.update(model, settings: settings)
             configChanged()
         }
     }

@@ -41,7 +41,7 @@ struct ModelsView: View {
                             IconTile(symbol: "doc", tint: .gray)
                             Text(file.deletingPathExtension().lastPathComponent).lineLimit(1).truncationMode(.middle)
                             Spacer()
-                            Button("Einbinden") { model.register(file) }
+                            Button("Einbinden") { Task { await model.register(file) } }
                         }
                     }
                 }
@@ -130,8 +130,10 @@ private struct ModelRow: View {
                     } else {
                         Chip(text: "Datei fehlt", symbol: "exclamationmark.triangle")
                     }
-                    if let context = item.contextSize { Chip(text: "\(context / 1024)K") }
+                    Chip(text: ModelSettings.contextLabel(item.contextSize))
+                    if item.settings.slots > 1 { Chip(text: "\(item.settings.slots) parallel", symbol: "square.stack") }
                     if let draft = item.draftTokens { Chip(text: "MTP ×\(draft)", symbol: "hare") }
+                    if item.settings.tableOnDisk { Chip(text: "Tabelle auf SSD", symbol: "internaldrive") }
                     if item.hasVision { Chip(text: "Bilder", symbol: "photo") }
                 }
             }
@@ -182,13 +184,23 @@ private struct ModelSettingsSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let item: LocalModel
-    @State private var contextK: Int
-    @State private var draftTokens: Int
+    @State private var settings: ModelSettings
+    @State private var info: GGUFInfo?
+    @State private var readError: String?
 
     init(item: LocalModel) {
         self.item = item
-        _contextK = State(initialValue: (item.contextSize ?? 32768) / 1024)
-        _draftTokens = State(initialValue: item.draftTokens ?? 0)
+        _settings = State(initialValue: item.settings)
+    }
+
+    // What the model was trained for; the current value stays selectable even when it is larger.
+    private var contextChoices: [Int] {
+        let limit = info?.contextLength ?? 1_048_576
+        return Set(ModelSettings.contextChoices.filter { $0 <= limit } + [settings.contextPerSlot]).sorted()
+    }
+
+    private var draftTokens: Binding<Int> {
+        Binding(get: { settings.draftTokens ?? 0 }, set: { settings.draftTokens = $0 == 0 ? nil : $0 })
     }
 
     var body: some View {
@@ -205,30 +217,128 @@ private struct ModelSettingsSheet: View {
 
             Form {
                 Section {
-                    Stepper(value: $contextK, in: 4...256, step: 4) {
-                        LabeledContent("Kontext", value: "\(contextK)K Token")
+                    Picker("Kontext pro Anfrage", selection: $settings.contextPerSlot) {
+                        ForEach(contextChoices, id: \.self) { Text("\(ModelSettings.contextLabel($0)) Token").tag($0) }
                     }
-                    Picker("MTP-Beschleunigung", selection: $draftTokens) {
-                        Text("Aus").tag(0)
-                        ForEach(2...6, id: \.self) { Text("×\($0)").tag($0) }
+                    Stepper(value: $settings.slots, in: 1...4) {
+                        LabeledContent("Gleichzeitige Anfragen", value: "\(settings.slots)")
                     }
+                } header: {
+                    Text("Anfragen")
                 } footer: {
-                    Text("Mehr Kontext und ein höheres MTP brauchen mehr Speicher. Über der Wired-Grenze des Macs beginnt Swap, und alles wird langsamer.")
+                    if settings.slots > 1 {
+                        Text("Jede Anfrage bekommt ihren eigenen Kontext: zusammen \(ModelSettings.contextLabel(settings.totalContext)) Token im KV-Cache. Eine weitere Anfrage wartet, bis eine fertig ist.")
+                    } else {
+                        Text("Eine Anfrage nach der anderen, jede mit dem vollen Kontext. Weitere Anfragen warten.")
+                    }
+                }
+
+                Section {
+                    Picker("MTP-Beschleunigung", selection: draftTokens) {
+                        Text("Aus").tag(0)
+                        ForEach(1...6, id: \.self) { Text("×\($0)").tag($0) }
+                    }
+                    Picker("KV-Cache", selection: $settings.cache) {
+                        ForEach(CacheType.allCases) { Text($0.label).tag($0) }
+                    }
+                    if info?.hasTable == true || settings.tableOnDisk {
+                        Toggle("N-Gram-Tabelle von der SSD lesen", isOn: $settings.tableOnDisk)
+                    }
+                    Picker("Aus dem Speicher nehmen", selection: $settings.idleSeconds) {
+                        ForEach(ModelSettings.idleChoices, id: \.self) { Text(ModelSettings.idleLabel($0)).tag($0) }
+                    }
+                } header: {
+                    Text("Tempo und Speicher")
+                } footer: {
+                    Text("MTP lässt das Modell mehrere Token auf einmal vorschlagen, „Tempo optimieren“ findet den besten Wert. Die N-Gram-Tabelle wird nur zeilenweise gebraucht und kann auf der SSD bleiben. Für einen Server bleibt das Modell am besten immer geladen.")
+                }
+
+                Section("Speicher") {
+                    if let info, let system = model.system {
+                        MemoryBreakdown(estimate: MemoryEstimate(info: info, settings: settings),
+                                        budget: system.gpuBudget, context: settings.totalContext)
+                    } else if let readError {
+                        Label(readError, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
+                    } else {
+                        ProgressView().frame(maxWidth: .infinity)
+                    }
                 }
             }
             .formStyle(.grouped)
-            .scrollDisabled(true)
         }
-        .frame(width: 440)
-        .fixedSize(horizontal: false, vertical: true)
+        .frame(width: 520, height: 680)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Abbrechen") { dismiss() } }
             ToolbarItem(placement: .confirmationAction) {
                 Button("Sichern") {
-                    model.update(item, contextSize: contextK * 1024, draftTokens: draftTokens == 0 ? nil : draftTokens)
+                    model.update(item, settings: settings)
                     dismiss()
                 }
             }
         }
+        .task {
+            if model.system == nil { await model.refreshSystem() }
+            guard item.fileExists else {
+                readError = "Die Modelldatei fehlt."
+                return
+            }
+            do {
+                info = try await GGUFReader.read(item.fileURL)
+            } catch {
+                readError = error.localizedDescription
+            }
+        }
+    }
+}
+
+/// What a model setup costs on the GPU, against what the GPU may use.
+private struct MemoryBreakdown: View {
+    let estimate: MemoryEstimate
+    let budget: Int64
+    let context: Int
+
+    private var verdict: MemoryEstimate.Verdict { estimate.verdict(budget: budget) }
+
+    private var tint: Color {
+        switch verdict {
+        case .fits: .green
+        case .tight: .orange
+        case .tooLarge: .red
+        }
+    }
+
+    private var verdictText: String {
+        switch verdict {
+        case .fits: "Passt in den GPU-Speicher"
+        case .tight: "Passt knapp, wenig Reserve"
+        case .tooLarge: "Passt nicht: kleinerer Kontext, Q8-Cache oder höhere GPU-Grenze unter Betrieb"
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label(verdictText, systemImage: verdict == .tooLarge ? "xmark.octagon.fill" : "checkmark.circle.fill")
+                .foregroundStyle(tint)
+                .font(.callout.weight(.medium))
+            Gauge(value: min(Double(estimate.gpu) / Double(max(budget, 1)), 1)) {
+                EmptyView()
+            } currentValueLabel: {
+                Text("\(Self.size(estimate.gpu)) von \(Self.size(budget))")
+            }
+            .gaugeStyle(.linearCapacity)
+            .tint(tint)
+        }
+        .padding(.vertical, 4)
+        LabeledContent("Gewichte auf der GPU", value: Self.size(estimate.weights))
+        LabeledContent("KV-Cache für \(ModelSettings.contextLabel(context)) Token",
+                       value: estimate.cache.map(Self.size) ?? "Unbekannt")
+        LabeledContent("Rechenpuffer (geschätzt)", value: Self.size(estimate.buffers))
+        if estimate.onDisk > 0 {
+            LabeledContent("Von der SSD gelesen", value: Self.size(estimate.onDisk))
+        }
+    }
+
+    static func size(_ bytes: Int64) -> String {
+        bytes.formatted(.byteCount(style: .memory))
     }
 }

@@ -75,7 +75,8 @@ private struct ServerCommands: View {
     }
 }
 
-// Quitting stops the server; closing the window does not, the menu bar item stays.
+// Quitting stops the app's own server; closing the window does not, the menu bar item stays.
+// A server run by launchd keeps running when the app quits.
 // The delegate owns the model so the server starts even when macOS restores the app without a window.
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = AppModel()
@@ -88,7 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         model.chat.reset()
-        guard model.server.state.isActive else { return .terminateNow }
+        guard model.server.state.isActive, !model.usesService else { return .terminateNow }
         Task {
             await model.stop()
             sender.reply(toApplicationShouldTerminate: true)

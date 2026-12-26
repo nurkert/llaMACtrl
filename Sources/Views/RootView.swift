@@ -5,7 +5,7 @@
 import SwiftUI
 
 enum Pane: String, CaseIterable, Identifiable {
-    case overview = "Übersicht", chat = "Chat", models = "Modelle", keys = "Schlüssel", tunnel = "WireGuard", log = "Log"
+    case overview = "Übersicht", chat = "Chat", models = "Modelle", operation = "Betrieb", keys = "Schlüssel", tunnel = "WireGuard", log = "Log"
     var id: Self { self }
 
     var symbol: String {
@@ -13,6 +13,7 @@ enum Pane: String, CaseIterable, Identifiable {
         case .overview: "gauge.with.dots.needle.67percent"
         case .chat: "bubble.left.and.text.bubble.right"
         case .models: "shippingbox"
+        case .operation: "server.rack"
         case .keys: "key"
         case .tunnel: "network.badge.shield.half.filled"
         case .log: "text.alignleft"
@@ -37,6 +38,7 @@ struct RootView: View {
                 case .overview: OverviewView()
                 case .chat: ChatView(session: model.chat)
                 case .models: ModelsView()
+                case .operation: OperationView()
                 case .keys: KeysView()
                 case .tunnel: TunnelView()
                 case .log: LogView()
