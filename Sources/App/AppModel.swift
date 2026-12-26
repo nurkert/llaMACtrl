@@ -1,0 +1,246 @@
+//
+//  AppModel.swift
+//
+
+import AppKit
+import Foundation
+import Observation
+
+@Observable
+final class AppModel {
+    let server = ServerController()
+    let tunnel = TunnelController()
+    private(set) var models: [LocalModel] = []
+    private(set) var unregistered: [URL] = []
+    private(set) var keys: [APIKey] = []
+    private(set) var piKey: String?
+    private(set) var needsRestart = false
+    private(set) var isImporting = false
+    /// While set, the server stays down: the measurement needs the memory for itself.
+    var isOptimizing = false
+    /// The page the main window shows.
+    var pane: Pane = .overview
+    /// The one temporary conversation of the chat pane.
+    let chat = ChatSession()
+    var errorMessage: String?
+
+    var host: String { didSet { Self.defaults.set(host, forKey: "host") } }
+    var port: Int { didSet { Self.defaults.set(port, forKey: "port") } }
+    var startsWithApp: Bool { didSet { Self.defaults.set(startsWithApp, forKey: "startsWithApp") } }
+    var reachableInTunnel: Bool {
+        didSet {
+            Self.defaults.set(reachableInTunnel, forKey: "reachableInTunnel")
+            syncTunnel()
+        }
+    }
+    var tunnelAddress: String {
+        didSet {
+            Self.defaults.set(tunnelAddress, forKey: "tunnelAddress")
+            if oldValue != tunnelAddress { syncTunnel() }
+        }
+    }
+    var tunnelDevices: [TunnelDevice] {
+        didSet {
+            Self.defaults.set(try? JSONEncoder().encode(tunnelDevices), forKey: "tunnelDevices")
+            tunnel.setAllowedSources(Set(tunnelDevices.filter(\.isAllowed).map(\.ip)))
+        }
+    }
+    var firewallHost: String { didSet { Self.defaults.set(firewallHost, forKey: "firewallHost") } }
+    var firewall = FirewallCheck.unknown
+    var pendingDevices: Set<String> = []
+
+    // A scratch home gets its own preferences, so a trial run cannot change the real app's port.
+    private static let defaults = ProcessInfo.processInfo.environment["LLAMA_CONTROL_HOME"] == nil
+        ? UserDefaults.standard
+        : UserDefaults(suiteName: "com.github.nurkert.LlamaControl.scratch") ?? .standard
+
+    init() {
+        let defaults = Self.defaults
+        defaults.register(defaults: ["host": "127.0.0.1", "port": 8080, "startsWithApp": true, "reachableInTunnel": false])
+        host = defaults.string(forKey: "host") ?? "127.0.0.1"
+        port = defaults.integer(forKey: "port")
+        startsWithApp = defaults.bool(forKey: "startsWithApp")
+        reachableInTunnel = defaults.bool(forKey: "reachableInTunnel")
+        // WireGuard's "Webservices" tunnel uses 10.0.0.x; prefer it when nothing was chosen yet.
+        let addresses = NetworkInterfaces.tunnelAddresses().map(\.ip)
+        tunnelAddress = defaults.string(forKey: "tunnelAddress")
+            ?? addresses.first { $0.hasPrefix("10.0.0.") } ?? addresses.first ?? ""
+        tunnelDevices = defaults.data(forKey: "tunnelDevices")
+            .flatMap { try? JSONDecoder().decode([TunnelDevice].self, from: $0) } ?? []
+        firewallHost = defaults.string(forKey: "firewallHost") ?? "webservices"
+        tunnel.setAllowedSources(Set(tunnelDevices.filter(\.isAllowed).map(\.ip)))
+        server.onUnexpectedExit = { [weak self] in
+            Task { await self?.start() }
+        }
+    }
+
+    var baseURL: URL { URL(string: "http://\(host):\(port)") ?? URL(string: "http://127.0.0.1:8080")! }
+    var apiBaseURL: String { baseURL.appending(path: "v1").absoluteString }
+    var tunnelURL: String { "http://\(tunnelAddress):\(port)/v1" }
+    var client: RouterClient { RouterClient(baseURL: baseURL, apiKey: keys.first?.value) }
+    var chatClient: ChatClient { ChatClient(baseURL: baseURL, apiKey: keys.first?.value) }
+    var isLocalOnly: Bool { host == "127.0.0.1" || host == "localhost" }
+
+    var primaryModel: LocalModel? { models.first }
+    /// The model a new chat talks to: the one in memory, so the first answer does not wait for a load.
+    var loadedModel: LocalModel? { models.first { server.statuses[$0.id] == .loaded } }
+    var primaryStatus: ModelStatus? { primaryModel.flatMap { server.statuses[$0.id] } }
+
+    // One sentence for the state of server and model together.
+    var statusLine: String {
+        switch server.state {
+        case .stopped: return "Server gestoppt"
+        case .starting: return "Server startet …"
+        case .stopping: return "Server stoppt …"
+        case .failed(let message): return message
+        case .running:
+            switch primaryStatus {
+            case .loaded: return "Geladen und bereit"
+            case .loading: return "Modell wird geladen …"
+            case .sleeping: return "Schläft · wacht bei der nächsten Anfrage auf"
+            default: return "Bereit · lädt bei der ersten Anfrage"
+            }
+        }
+    }
+
+    var environmentSnippet: String {
+        """
+        export OPENAI_BASE_URL=\(apiBaseURL)
+        export OPENAI_API_KEY=\(keys.first?.value ?? "")
+        export OPENAI_MODEL=\(primaryModel?.id ?? "")
+        """
+    }
+
+    func launch() async {
+        reload()
+        server.adoptExistingServer(client: client)
+        if startsWithApp, !server.state.isActive { await start() }
+        syncTunnel()
+    }
+
+    func reload() {
+        attempt {
+            models = try ModelLibrary.list()
+            unregistered = ModelLibrary.unregisteredFiles(known: models)
+            keys = try KeyStore.load()
+            piKey = KeyStore.piKey
+        }
+    }
+
+    func start() async {
+        guard !isOptimizing else { return }
+        reload()
+        needsRestart = false
+        await server.start(host: host, port: port, client: client)
+        syncTunnel()
+    }
+
+    func stop() async {
+        tunnel.disable()
+        await server.stop()
+    }
+
+    func restart() async {
+        await stop()
+        await start()
+    }
+
+    // The forwarder follows the server: it only makes sense while something answers on 127.0.0.1.
+    func syncTunnel() {
+        if reachableInTunnel, server.state == .running, !tunnelAddress.isEmpty {
+            tunnel.enable(address: tunnelAddress, port: port)
+        } else {
+            tunnel.disable()
+        }
+    }
+
+    func load(_ model: LocalModel) async { await attemptAsync { try await client.load(model.id) } }
+    func unload(_ model: LocalModel) async { await attemptAsync { try await client.unload(model.id) } }
+
+    func importModels(from urls: [URL]) async {
+        for url in urls { await importModel(from: url) }
+    }
+
+    func importModel(from url: URL) async {
+        isImporting = true
+        defer { isImporting = false }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        await attemptAsync {
+            try await ModelLibrary.importFile(from: url)
+            try ModelLibrary.register(file: Paths.models.appending(path: url.lastPathComponent))
+            configChanged()
+        }
+    }
+
+    func register(_ file: URL) {
+        attempt {
+            try ModelLibrary.register(file: file)
+            configChanged()
+        }
+    }
+
+    func delete(_ model: LocalModel) {
+        attempt {
+            try ModelLibrary.delete(model)
+            configChanged()
+        }
+    }
+
+    func update(_ model: LocalModel, contextSize: Int, draftTokens: Int?) {
+        attempt {
+            try ModelLibrary.update(model, contextSize: contextSize, draftTokens: draftTokens)
+            configChanged()
+        }
+    }
+
+    func addKey(named name: String) {
+        attempt {
+            try KeyStore.save(keys + [APIKey.generate(name: name.isEmpty ? "Neuer Schlüssel" : name)])
+            configChanged()
+        }
+    }
+
+    func renameKey(_ key: APIKey, to name: String) {
+        attempt {
+            try KeyStore.save(keys.map { $0.id == key.id ? APIKey(name: name, value: $0.value) : $0 })
+            reload()
+        }
+    }
+
+    func regenerate(_ key: APIKey) {
+        attempt {
+            let replacement = APIKey.generate(name: key.name)
+            try KeyStore.save(keys.map { $0.id == key.id ? replacement : $0 })
+            if key.value == piKey { try KeyStore.updatePiKey(to: replacement.value) }
+            configChanged()
+        }
+    }
+
+    func delete(_ key: APIKey) {
+        attempt {
+            guard keys.count > 1 else { throw AppError.lastKey }
+            try KeyStore.save(keys.filter { $0.id != key.id })
+            configChanged()
+        }
+    }
+
+    func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    // llama-server reads keys and presets once, at startup.
+    private func configChanged() {
+        reload()
+        needsRestart = server.state == .running
+    }
+
+    private func attempt(_ work: () throws -> Void) {
+        do { try work() } catch { errorMessage = error.localizedDescription }
+    }
+
+    private func attemptAsync(_ work: () async throws -> Void) async {
+        do { try await work() } catch { errorMessage = error.localizedDescription }
+    }
+}
