@@ -149,6 +149,25 @@ private let hybrid = GGUFBuilder(
     }
 }
 
+@Suite struct DraftTypeTests {
+    @Test func aModelWithItsOwnDraftFileKeepsItsType() {
+        var document = IniDocument(text: "[m]\nspec-type = draft-dflash\nspec-draft-model = /d.gguf\nspec-draft-n-max = 7\n")
+        var settings = ModelSettings(document: document, section: "m")
+        #expect(settings.draftTokens == 7)
+        settings.draftTokens = 5
+        settings.apply(to: &document, section: "m")
+        #expect(document.value("spec-type", in: "m") == "draft-dflash")
+        #expect(document.value("spec-draft-n-max", in: "m") == "5")
+        #expect(document.value("spec-draft-model", in: "m") == "/d.gguf")
+    }
+
+    @Test func aModelWithoutDraftFileUsesItsBuiltInHead() {
+        var document = IniDocument(text: "[m]\n")
+        ModelSettings(draftTokens: 2).apply(to: &document, section: "m")
+        #expect(document.value("spec-type", in: "m") == "draft-mtp")
+    }
+}
+
 @Suite struct MemoryEstimateTests {
     @Test func `the table on disk leaves the GPU`() throws {
         let info = try GGUFReader.parse(hybrid.data())

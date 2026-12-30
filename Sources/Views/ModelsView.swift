@@ -132,7 +132,7 @@ private struct ModelRow: View {
                     }
                     Chip(text: ModelSettings.contextLabel(item.contextSize))
                     if item.settings.slots > 1 { Chip(text: "\(item.settings.slots) parallel", symbol: "square.stack") }
-                    if let draft = item.draftTokens { Chip(text: "MTP ×\(draft)", symbol: "hare") }
+                    if let draft = item.draftTokens { Chip(text: "Entwurf ×\(draft)", symbol: "hare") }
                     if item.settings.tableOnDisk { Chip(text: "Tabelle auf SSD", symbol: "internaldrive") }
                     if item.hasVision { Chip(text: "Bilder", symbol: "photo") }
                 }
@@ -234,9 +234,9 @@ private struct ModelSettingsSheet: View {
                 }
 
                 Section {
-                    Picker("MTP-Beschleunigung", selection: draftTokens) {
+                    Picker("Entwurfs-Beschleunigung (MTP/DFlash)", selection: draftTokens) {
                         Text("Aus").tag(0)
-                        ForEach(1...6, id: \.self) { Text("×\($0)").tag($0) }
+                        ForEach(1...8, id: \.self) { Text("×\($0)").tag($0) }
                     }
                     Picker("KV-Cache", selection: $settings.cache) {
                         ForEach(CacheType.allCases) { Text($0.label).tag($0) }

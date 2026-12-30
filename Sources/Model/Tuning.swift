@@ -73,7 +73,10 @@ nonisolated extension IniDocument {
             for key in ["spec-type", "spec-draft-n-max", "spec-draft-p-min"] { remove(key, in: section) }
             return
         }
-        set("spec-type", to: "draft-mtp", in: section)
+        // A model with its own draft file (DFlash and the like) keeps its type; only the count changes.
+        if value("spec-draft-model", in: section) == nil || value("spec-type", in: section) == nil {
+            set("spec-type", to: "draft-mtp", in: section)
+        }
         set("spec-draft-n-max", to: String(count), in: section)
         if value("spec-draft-p-min", in: section) == nil { set("spec-draft-p-min", to: "0.6", in: section) }
     }
