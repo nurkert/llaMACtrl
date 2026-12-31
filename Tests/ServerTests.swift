@@ -265,6 +265,39 @@ private let hybrid = GGUFBuilder(
     }
 }
 
+@Suite struct InsightTests {
+    private func sample(swap: Int64 = 0, pressure: SystemSample.Pressure = .normal) -> SystemSample {
+        var sample = SystemSample(memoryUsed: 30 << 30, memoryTotal: 48 << 30, swapUsed: swap, load: 1, diskFree: 200 << 30)
+        sample.pressure = pressure
+        return sample
+    }
+
+    @Test func aQuietMachineGetsOneGoodLine() {
+        let list = Insight.all(system: sample(), isSwapping: false, metrics: ServerMetrics(), slots: [], serverRuns: true, modelLoaded: true)
+        #expect(list.map(\.level) == [.good])
+    }
+
+    @Test func restingSwapIsANoteAndGrowingSwapAWarning() {
+        let resting = Insight.all(system: sample(swap: 1 << 30), isSwapping: false, metrics: nil, slots: [], serverRuns: true, modelLoaded: true)
+        #expect(resting.map(\.level) == [.note])
+        let growing = Insight.all(system: sample(swap: 1 << 30), isSwapping: true, metrics: nil, slots: [], serverRuns: true, modelLoaded: true)
+        #expect(growing.map(\.level) == [.warning])
+    }
+
+    @Test func aNearlyFullSlotAndWaitingRequestsAreNamed() {
+        var metrics = ServerMetrics()
+        metrics.deferred = 2
+        let slot = SlotState(id: 1, context: 1000, isProcessing: true, promptTokens: 850, decoded: 10)
+        let list = Insight.all(system: sample(), isSwapping: false, metrics: metrics, slots: [slot], serverRuns: true, modelLoaded: true)
+        #expect(list.map(\.title) == ["Anfragen warten", "Platz 2 ist fast voll"])
+    }
+
+    @Test func programsAreSummedByNameAndSortedBySize() {
+        let list = ProcessUse.parse("  1024 /usr/bin/a\n 4096 /opt/homebrew/bin/llama-server\n 2048 /usr/bin/a\n")
+        #expect(list == [ProcessUse(name: "llama-server", bytes: 4096 * 1024), ProcessUse(name: "a", bytes: 3072 * 1024)])
+    }
+}
+
 @Suite struct MemoryEstimateTests {
     @Test func `the table on disk leaves the GPU`() throws {
         let info = try GGUFReader.parse(hybrid.data())

@@ -17,6 +17,9 @@ struct DashboardView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 StatusCard(board: board)
+                InsightsCard(insights: Insight.all(system: board.system, isSwapping: board.isSwapping, metrics: board.metrics,
+                                                   slots: board.slots, serverRuns: model.server.state == .running,
+                                                   modelLoaded: model.loadedModel != nil))
                 LazyVGrid(columns: wide, spacing: 14) {
                     MetricCard(title: "Schreiben", symbol: "speedometer", tint: .green,
                                value: Self.number(board.currentSpeed, digits: 1), unit: "Tokens/s",
@@ -55,6 +58,7 @@ struct DashboardView: View {
                               value: cacheFraction.map { "\(Self.number($0 * 100, digits: 0)) %" } ?? "–",
                               detail: board.metrics.map { "\(Self.tokens($0.cachedTokens)) Prompt-Tokens nicht neu gelesen" } ?? "Noch keine Anfragen")
                 }
+                if let system = board.system { MemoryCard(sample: system, isSwapping: board.isSwapping) }
                 RequestsCard(board: board, model: model.loadedModel)
                 UsageCard(board: board)
                 SystemCard(sample: board.system, system: model.system)
@@ -148,6 +152,126 @@ private struct StatusCard: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 16, style: .continuous))
+    }
+}
+
+/// What the figures mean, in plain sentences; the most serious first.
+private struct InsightsCard: View {
+    let insights: [Insight]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(insights) { insight in
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Image(systemName: Self.symbol(insight.level))
+                        .foregroundStyle(Self.tint(insight.level))
+                        .frame(width: 18)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(insight.title).font(.callout.weight(.semibold))
+                        Text(insight.detail).font(.callout).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Self.tint(insights.first?.level ?? .good).opacity(0.12), in: .rect(cornerRadius: 16, style: .continuous))
+        .animation(.snappy, value: insights)
+    }
+
+    private static func symbol(_ level: Insight.Level) -> String {
+        switch level {
+        case .good: "checkmark.circle.fill"
+        case .note: "info.circle.fill"
+        case .warning: "exclamationmark.triangle.fill"
+        }
+    }
+
+    private static func tint(_ level: Insight.Level) -> Color {
+        switch level {
+        case .good: .green
+        case .note: .blue
+        case .warning: .orange
+        }
+    }
+}
+
+/// Where the memory goes: one bar split by owner, the swap, and the largest programs.
+private struct MemoryCard: View {
+    let sample: SystemSample
+    let isSwapping: Bool
+
+    private var parts: [(name: String, bytes: Int64, tint: Color)] {
+        [("Modell", sample.modelMemory, .indigo),
+         ("macOS und Programme", sample.otherMemory, .blue),
+         ("Dateicache", sample.fileCache, .teal),
+         ("Frei", sample.memoryFree, .gray.opacity(0.35))]
+    }
+
+    var body: some View {
+        Card(title: "Speicher im Detail", symbol: "chart.bar.xaxis", tint: .blue) {
+            GeometryReader { geometry in
+                HStack(spacing: 2) {
+                    ForEach(parts, id: \.name) { part in
+                        Rectangle().fill(part.tint.gradient)
+                            .frame(width: max(geometry.size.width * Double(part.bytes) / Double(max(sample.memoryTotal, 1)) - 2, 0))
+                    }
+                }
+                .clipShape(.rect(cornerRadius: 5, style: .continuous))
+            }
+            .frame(height: 16)
+            .animation(.smooth, value: sample.modelMemory)
+            .accessibilityHidden(true)
+            FlowLayout(spacing: 14) {
+                ForEach(parts, id: \.name) { part in
+                    HStack(spacing: 5) {
+                        Circle().fill(part.tint).frame(width: 8, height: 8)
+                        Text(part.name).foregroundStyle(.secondary)
+                        Text(DashboardView.gigabytes(part.bytes)).monospacedDigit()
+                    }
+                    .font(.caption)
+                    .accessibilityElement(children: .combine)
+                }
+            }
+            Divider()
+            HStack(alignment: .top, spacing: 24) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Auslagerung").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    ProgressView(value: Double(sample.swapUsed), total: Double(max(sample.swapTotal, sample.swapUsed, 1)))
+                        .tint(isSwapping ? .orange : .gray)
+                    Text(sample.swapUsed < 50_000_000 ? "Nichts ausgelagert"
+                         : "\(DashboardView.gigabytes(sample.swapUsed)) belegt · \(isSwapping ? "wird gerade größer" : "ruht")")
+                        .font(.caption).monospacedDigit()
+                    Text("Druck: \(Self.label(sample.pressure)) · komprimiert \(DashboardView.gigabytes(sample.compressed))")
+                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Größte Programme").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    ForEach(sample.processes.prefix(5)) { process in
+                        HStack {
+                            Text(process.name == SystemSample.serverProcess ? "Modell (llama-server)" : process.name)
+                                .lineLimit(1).truncationMode(.middle)
+                            Spacer(minLength: 8)
+                            Text(DashboardView.gigabytes(process.bytes)).monospacedDigit().foregroundStyle(.secondary)
+                        }
+                        .font(.caption)
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    private static func label(_ pressure: SystemSample.Pressure) -> String {
+        switch pressure {
+        case .normal: "normal"
+        case .tight: "erhöht"
+        case .critical: "kritisch"
+        }
     }
 }
 
@@ -246,6 +370,7 @@ private struct Card<Content: View>: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.separator.opacity(0.5)))
     }
 }
 

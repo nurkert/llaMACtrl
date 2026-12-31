@@ -27,6 +27,10 @@ final class Dashboard {
 
     private var tick = 0
     private var last: (generated: Double, time: Date)?
+    private var lastSwapOuts: UInt64?
+    /// True when pages went to swap during the last minute.
+    var isSwapping: Bool { swapTicks > 0 }
+    private var swapTicks = 0
     private var lastRead: (generated: Double, time: Date)?
 
     /// Tokens per second over the last interval, all requests together.
@@ -44,6 +48,8 @@ final class Dashboard {
     private func sample(app: AppModel) async {
         tick += 1
         let sample = await SystemSample.read()
+        if let lastSwapOuts, sample.swapOuts > lastSwapOuts { swapTicks = 30 } else { swapTicks = max(swapTicks - 1, 0) }
+        lastSwapOuts = sample.swapOuts
         system = sample
         append(Double(sample.gpuPercent ?? 0), to: &gpu)
         append(Double(sample.memoryUsed) / 1_073_741_824, to: &memory)

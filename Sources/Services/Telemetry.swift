@@ -73,12 +73,34 @@ nonisolated struct SlotState: Equatable, Sendable, Identifiable {
     }
 }
 
+/// A program and the memory it holds, all its processes together.
+nonisolated struct ProcessUse: Equatable, Sendable, Identifiable {
+    var name: String
+    var bytes: Int64
+    var id: String { name }
+
+    /// `ps -axo rss=,comm=`: kilobytes, then the path of the executable.
+    static func parse(_ output: String) -> [ProcessUse] {
+        var sums: [String: Int64] = [:]
+        for line in output.split(separator: "\n") {
+            let parts = line.trimmingCharacters(in: .whitespaces).split(separator: " ", maxSplits: 1)
+            guard parts.count == 2, let kilobytes = Int64(parts[0]) else { continue }
+            let name = String(parts[1].split(separator: "/").last ?? parts[1])
+            sums[name, default: 0] += kilobytes * 1024
+        }
+        return sums.map { ProcessUse(name: $0.key, bytes: $0.value) }.sorted { $0.bytes > $1.bytes }
+    }
+}
+
 /// What the Mac is doing right now.
 nonisolated struct SystemSample: Equatable, Sendable {
+    enum Pressure: Sendable { case normal, tight, critical }
+
     /// Share of time the GPU was busy, 0…100; nil when the driver does not report it.
     var gpuPercent: Int?
     /// Memory the GPU driver holds, in bytes.
     var gpuMemory: Int64?
+    /// Active, wired and compressed memory: what Activity Monitor calls "used", without the file cache.
     var memoryUsed: Int64
     var memoryTotal: Int64
     var swapUsed: Int64
@@ -87,16 +109,34 @@ nonisolated struct SystemSample: Equatable, Sendable {
     /// Free space on the volume with the models, in bytes.
     var diskFree: Int64 = 0
     var thermal: ProcessInfo.ThermalState = .nominal
+    /// Files macOS keeps in memory and gives back the moment something needs the room.
+    var fileCache: Int64 = 0
+    var compressed: Int64 = 0
+    var swapTotal: Int64 = 0
+    /// Pages written to swap since boot; a rising count means the Mac is swapping right now.
+    var swapOuts: UInt64 = 0
+    var pressure: Pressure = .normal
+    /// Programs by memory, largest first.
+    var processes: [ProcessUse] = []
+
+    static let serverProcess = "llama-server"
+    var modelMemory: Int64 { processes.first { $0.name == Self.serverProcess }?.bytes ?? 0 }
+    /// Used memory that is not the model: macOS and every other program.
+    var otherMemory: Int64 { max(memoryUsed - modelMemory, 0) }
+    var memoryFree: Int64 { max(memoryTotal - memoryUsed - fileCache, 0) }
 
     @concurrent
     static func read() async -> SystemSample {
         let graphics = parseGraphics(Process.output(of: "/usr/sbin/ioreg", ["-r", "-d", "1", "-c", "IOAccelerator"]) ?? "")
         var loads = [Double](repeating: 0, count: 3)
         getloadavg(&loads, 3)
-        return SystemSample(gpuPercent: graphics.percent, gpuMemory: graphics.memory,
-                            memoryUsed: memoryUsed(), memoryTotal: Int64(ProcessInfo.processInfo.physicalMemory),
-                            swapUsed: swapUsed(), load: loads[0], diskFree: diskFree(),
-                            thermal: ProcessInfo.processInfo.thermalState)
+        var sample = SystemSample(gpuPercent: graphics.percent, gpuMemory: graphics.memory,
+                                  memoryUsed: 0, memoryTotal: Int64(ProcessInfo.processInfo.physicalMemory),
+                                  swapUsed: 0, load: loads[0], diskFree: diskFree(),
+                                  thermal: ProcessInfo.processInfo.thermalState)
+        sample.readMemory()
+        sample.processes = Array(ProcessUse.parse(Process.output(of: "/bin/ps", ["-axo", "rss=,comm="]) ?? "").prefix(8))
+        return sample
     }
 
     /// The driver's performance statistics: `"Device Utilization %"=95` and `"In use system memory"=32341639168`.
@@ -106,8 +146,7 @@ nonisolated struct SystemSample: Equatable, Sendable {
         return (percent, memory)
     }
 
-    // Active, wired and compressed pages: what Activity Monitor calls "used", without the file cache.
-    private static func memoryUsed() -> Int64 {
+    private mutating func readMemory() {
         var statistics = vm_statistics64()
         var count = mach_msg_type_number_t(MemoryLayout<vm_statistics64>.size / MemoryLayout<integer_t>.size)
         let result = withUnsafeMutablePointer(to: &statistics) {
@@ -115,20 +154,82 @@ nonisolated struct SystemSample: Equatable, Sendable {
                 host_statistics64(mach_host_self(), HOST_VM_INFO64, $0, &count)
             }
         }
-        guard result == KERN_SUCCESS else { return 0 }
-        let pages = Int64(statistics.active_count) + Int64(statistics.wire_count) + Int64(statistics.compressor_page_count)
-        return pages * Int64(sysconf(_SC_PAGESIZE))
+        if result == KERN_SUCCESS {
+            let page = Int64(sysconf(_SC_PAGESIZE))
+            compressed = Int64(statistics.compressor_page_count) * page
+            fileCache = Int64(statistics.external_page_count) * page
+            // Active pages include the file cache that is in use; the cache is counted once, as cache.
+            let active = max(Int64(statistics.active_count) + Int64(statistics.inactive_count)
+                             - Int64(statistics.external_page_count), 0)
+            memoryUsed = (active + Int64(statistics.wire_count)) * page + compressed
+            swapOuts = statistics.swapouts
+        }
+        var usage = xsw_usage()
+        var size = MemoryLayout<xsw_usage>.size
+        if sysctlbyname("vm.swapusage", &usage, &size, nil, 0) == 0 {
+            swapUsed = Int64(usage.xsu_used)
+            swapTotal = Int64(usage.xsu_total)
+        }
+        var level: Int32 = 0
+        var levelSize = MemoryLayout<Int32>.size
+        if sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &levelSize, nil, 0) == 0 {
+            pressure = level >= 4 ? .critical : level >= 2 ? .tight : .normal
+        }
     }
 
     private static func diskFree() -> Int64 {
         let values = try? Paths.root.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
         return values?.volumeAvailableCapacityForImportantUsage ?? 0
     }
+}
 
-    private static func swapUsed() -> Int64 {
-        var usage = xsw_usage()
-        var size = MemoryLayout<xsw_usage>.size
-        guard sysctlbyname("vm.swapusage", &usage, &size, nil, 0) == 0 else { return 0 }
-        return Int64(usage.xsu_used)
+/// One sentence of judgement for the dashboard, derived from the live figures.
+nonisolated struct Insight: Equatable, Sendable, Identifiable {
+    enum Level: Sendable { case good, note, warning }
+    var level: Level
+    var title: String
+    var detail: String
+    var id: String { title }
+
+    static func all(system: SystemSample?, isSwapping: Bool, metrics: ServerMetrics?, slots: [SlotState],
+                    serverRuns: Bool, modelLoaded: Bool) -> [Insight] {
+        var list: [Insight] = []
+        if !serverRuns {
+            list.append(Insight(level: .warning, title: "Der Server läuft nicht", detail: "Anfragen werden gerade nicht beantwortet."))
+        } else if !modelLoaded {
+            list.append(Insight(level: .note, title: "Kein Modell geladen", detail: "Die nächste Anfrage wartet, bis eines geladen ist."))
+        }
+        if let system {
+            if system.pressure == .critical {
+                list.append(Insight(level: .warning, title: "Der Speicher ist voll", detail: "macOS lagert aus und das Tempo bricht ein. Kontext verkleinern oder andere Programme schließen."))
+            } else if isSwapping || system.pressure == .tight {
+                list.append(Insight(level: .warning, title: "Der Speicher ist knapp", detail: "macOS lagert gerade aus. Bleibt das so, den Kontext des Modells verkleinern."))
+            } else if system.swapUsed > 200_000_000 {
+                list.append(Insight(level: .note, title: "Auslagerung ist ein Überbleibsel",
+                                    detail: "Es liegen Daten anderer Programme im Swap, aber gerade wird nichts ausgelagert. Das Tempo leidet nicht; ein Neustart des Macs leert ihn."))
+            }
+            if system.thermal == .serious || system.thermal == .critical {
+                list.append(Insight(level: .warning, title: "Der Mac ist heiß", detail: "macOS drosselt die Leistung. Für freie Luft um das Gerät sorgen."))
+            }
+            if system.diskFree < 20_000_000_000 {
+                list.append(Insight(level: .note, title: "Die SSD wird voll", detail: "Für ein weiteres Modell reicht der Platz bald nicht mehr."))
+            }
+        }
+        if let metrics {
+            if metrics.deferred > 0 {
+                list.append(Insight(level: .note, title: "Anfragen warten", detail: "Alle Plätze sind belegt. Mehr parallele Plätze kosten Kontext pro Anfrage."))
+            }
+            if let acceptance = metrics.acceptance, metrics.draftedTokens > 500, acceptance < 0.3 {
+                list.append(Insight(level: .note, title: "Der Entwurf trifft selten",
+                                    detail: "Weniger als ein Drittel der Vorschläge wird übernommen. Bei freiem Text ist das üblich, bei Code spricht es für kürzere Entwürfe."))
+            }
+        }
+        if let full = slots.first(where: { $0.context > 0 && Double($0.promptTokens + $0.decoded) / Double($0.context) > 0.8 }) {
+            list.append(Insight(level: .note, title: "Platz \(full.id + 1) ist fast voll", detail: "Die Unterhaltung füllt über 80 % des Kontexts."))
+        }
+        if list.isEmpty {
+            list.append(Insight(level: .good, title: "Alles im grünen Bereich", detail: "Speicher, Temperatur und Warteschlange sind unauffällig."))
+        }
+        return list
     }
 }
