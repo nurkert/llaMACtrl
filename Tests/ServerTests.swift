@@ -256,13 +256,24 @@ private let hybrid = GGUFBuilder(
 
     @Test func `the script logs, records its pid and replaces itself with the server`() {
         let script = ServerCommand.script(binary: URL(filePath: "/opt/homebrew/bin/llama-server"),
-                                          arguments: ServerCommand.arguments(host: "127.0.0.1", port: 8080))
+                                          arguments: ServerCommand.arguments(host: "127.0.0.1", port: 8080, keepsLog: true),
+                                          keepsLog: true)
         let lines = script.components(separatedBy: "\n")
         #expect(lines[0] == "#!/bin/sh")
         #expect(script.contains("exec >>'\(Paths.log.path)' 2>&1"))
         #expect(script.contains(#"echo "$$" >'"# + Paths.pid.path + "'"))
         #expect(script.contains("exec '/opt/homebrew/bin/llama-server' '--models-preset'"))
         #expect(script.contains("'--port' '8080'"))
+    }
+
+    @Test func `without a log the server is told to stay silent and its output is discarded`() {
+        let arguments = ServerCommand.arguments(host: "127.0.0.1", port: 8080, keepsLog: false)
+        let script = ServerCommand.script(binary: URL(filePath: "/opt/homebrew/bin/llama-server"),
+                                          arguments: arguments, keepsLog: false)
+        #expect(arguments.last == "--log-disable")
+        #expect(script.contains("exec >>/dev/null 2>&1"))
+        #expect(!script.contains(Paths.log.path))
+        #expect(!ServerCommand.arguments(host: "127.0.0.1", port: 8080, keepsLog: true).contains("--log-disable"))
     }
 
     @Test func `the server daemon runs as the user while the flag exists`() throws {

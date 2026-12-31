@@ -13,19 +13,23 @@ import Foundation
 
 nonisolated enum ServerCommand {
     /// The arguments the router starts with, the same for both ways of running it.
-    static func arguments(host: String, port: Int) -> [String] {
+    static func arguments(host: String, port: Int, keepsLog: Bool = ServerCommand.keepsLog) -> [String] {
         ["--models-preset", Paths.presets.path, "--models-max", "1",
          "--host", host, "--port", String(port),
-         "--api-key-file", Paths.keys.path]
+         "--api-key-file", Paths.keys.path] + (keepsLog ? [] : ["--log-disable"])
     }
 
-    /// The script launchd runs. It records its pid (exec keeps it) and appends to the log,
+    static let keepsLogKey = "keepsServerLog"
+    /// Off unless the user asks for it: the engine then writes nothing about requests anywhere.
+    static var keepsLog: Bool { UserDefaults.standard.bool(forKey: keepsLogKey) }
+
+    /// The script launchd runs. It records its pid (exec keeps it) and appends to the log (or discards the output),
     /// so the app finds and watches the daemon's server the same way as its own.
-    static func script(binary: URL, arguments: [String]) -> String {
+    static func script(binary: URL, arguments: [String], keepsLog: Bool = ServerCommand.keepsLog) -> String {
         """
         #!/bin/sh
         # Written by Llama Control before every start; changes made here are overwritten.
-        exec >>\(Shell.quote(Paths.log.path)) 2>&1
+        exec >>\(keepsLog ? Shell.quote(Paths.log.path) : "/dev/null") 2>&1
         echo "$$" >\(Shell.quote(Paths.pid.path))
         exec \(([binary.path] + arguments).map(Shell.quote).joined(separator: " "))
 

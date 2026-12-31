@@ -8,6 +8,7 @@ struct LogView: View {
     @State private var lines: [String] = []
     @State private var query = ""
     @State private var errorsOnly = false
+    @AppStorage(ServerCommand.keepsLogKey) private var keepsLog = false
     private static let tailBytes: UInt64 = 96 * 1024
 
     private var visible: [String] {
@@ -19,7 +20,10 @@ struct LogView: View {
 
     var body: some View {
         Group {
-            if visible.isEmpty {
+            if !keepsLog && lines.isEmpty {
+                ContentUnavailableView("Protokoll ist aus", systemImage: "eye.slash",
+                                       description: Text("Der Server schreibt nichts über Anfragen auf, weder Inhalte noch Zeiten. Für eine Fehlersuche lässt es sich oben einschalten; das gilt ab dem nächsten Start des Servers."))
+            } else if visible.isEmpty {
                 ContentUnavailableView(lines.isEmpty ? "Noch kein Log" : "Keine Treffer",
                                        systemImage: lines.isEmpty ? "text.alignleft" : "magnifyingglass")
             } else {
@@ -41,6 +45,8 @@ struct LogView: View {
         .searchable(text: $query, placement: .toolbar, prompt: "Log durchsuchen")
         .toolbar {
             ToolbarItemGroup {
+                Toggle("Protokoll schreiben", systemImage: "record.circle", isOn: $keepsLog)
+                    .help("Server-Protokoll schreiben. Gilt ab dem nächsten Start des Servers.")
                 Toggle("Nur Fehler", systemImage: "exclamationmark.triangle", isOn: $errorsOnly)
                     .help("Nur Fehler zeigen")
                 Button("Im Finder zeigen", systemImage: "folder") {

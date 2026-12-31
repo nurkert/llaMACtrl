@@ -275,6 +275,7 @@ final class ServerController {
     }
 
     private static func openLog() throws -> FileHandle {
+        guard ServerCommand.keepsLog else { return FileHandle.nullDevice }
         if !FileManager.default.fileExists(atPath: Paths.log.path) {
             FileManager.default.createFile(atPath: Paths.log.path, contents: nil)
         }
