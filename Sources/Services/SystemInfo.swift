@@ -18,6 +18,8 @@ nonisolated struct SystemInfo: Equatable, Sendable {
     var restartsAfterPowerLoss: Bool?
     var gpuLimitAtBoot: Bool
     var serviceInstalled: Bool
+    /// The server runs from a LaunchAgent; the app watches it exactly like the system service.
+    var loginServiceInstalled = false
     var serverVersion: String?
 
     var recommendedGPULimit: Int { ServerSetup.recommendedGPULimit(totalMemory: totalMemory) }
@@ -40,6 +42,7 @@ nonisolated struct SystemInfo: Equatable, Sendable {
             restartsAfterPowerLoss: power["autorestart"].map { $0 != 0 },
             gpuLimitAtBoot: LaunchDaemon.gpuLimit(megabytes: 0).isInstalled,
             serviceInstalled: LaunchDaemon.server().isInstalled,
+            loginServiceInstalled: FileManager.default.fileExists(atPath: Paths.loginService.path),
             serverVersion: serverVersion()
         )
     }

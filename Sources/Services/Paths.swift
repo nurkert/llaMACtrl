@@ -21,6 +21,10 @@ nonisolated enum Paths {
     // The launchd daemon runs this script while the flag file exists.
     static var serviceScript: URL { root.appending(path: "server.sh") }
     static var serviceFlag: URL { root.appending(path: "server.enabled") }
+    // The same server as a login service: set up without admin rights, runs while the user is logged in.
+    static var loginService: URL {
+        home.appending(path: "Library/LaunchAgents/com.github.nurkert.llama-control.server-agent.plist")
+    }
     static var piAuth: URL { home.appending(path: ".pi/agent/auth.json") }
 
     // GUI apps do not inherit the shell PATH.

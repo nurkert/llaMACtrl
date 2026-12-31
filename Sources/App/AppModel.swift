@@ -120,7 +120,7 @@ final class AppModel {
     func launch() async {
         reload()
         await refreshSystem()
-        if system?.serviceInstalled == true {
+        if system?.serviceInstalled == true || system?.loginServiceInstalled == true {
             // launchd decides whether it runs; the app only watches.
             server.useService(true, client: client)
         } else {

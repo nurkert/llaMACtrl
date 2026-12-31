@@ -51,15 +51,19 @@ private struct ServiceSection: View {
     @Environment(AppModel.self) private var model
 
     private var installed: Bool { model.system?.serviceInstalled == true }
+    private var atLogin: Bool { !installed && model.system?.loginServiceInstalled == true }
 
     var body: some View {
         Section {
             HStack(spacing: 12) {
-                IconTile(symbol: "server.rack", tint: installed ? .green : .gray, size: 34)
+                IconTile(symbol: "server.rack", tint: installed || atLogin ? .green : .gray, size: 34)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(installed ? "Läuft als Systemdienst" : "Läuft mit der App").font(.headline)
+                    Text(installed ? "Läuft als Systemdienst" : atLogin ? "Läuft als Anmeldedienst" : "Läuft mit der App")
+                        .font(.headline)
                     Text(installed
                          ? "Startet beim Hochfahren, auch ohne Anmeldung, und läuft weiter, wenn die App beendet wird."
+                         : atLogin
+                         ? "Startet nach der Anmeldung, kommt nach einem Absturz zurück und läuft weiter, wenn die App beendet wird. Die WireGuard-Weiterleitung läuft dabei als eigener Dienst."
                          : "Der Server startet und endet mit dieser App.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
@@ -67,7 +71,7 @@ private struct ServiceSection: View {
                 Spacer(minLength: 12)
                 if installed {
                     Button("Entfernen …", role: .destructive) { Task { await model.removeService() } }
-                } else {
+                } else if !atLogin {
                     Button("Als Dienst einrichten …") { Task { await model.installService() } }
                         .buttonStyle(.glassProminent)
                 }
