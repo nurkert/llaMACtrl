@@ -66,10 +66,6 @@ struct DashboardView: View {
             }
             .padding(20)
         }
-        .task {
-            if model.system == nil { await model.refreshSystem() }
-            await board.run(app: model)
-        }
     }
 
     private var gpuFraction: Double? {
@@ -108,10 +104,6 @@ private struct StatusCard: View {
     let board: Dashboard
 
     private var busy: Bool { board.slots.contains(where: \.isProcessing) }
-    private var tint: Color {
-        guard model.server.state == .running else { return model.server.state.tint }
-        return model.loadedModel == nil ? .gray : busy ? .green : .blue
-    }
     private var state: String {
         guard model.server.state == .running else { return model.statusLine }
         guard model.loadedModel != nil else { return "Server läuft, kein Modell geladen" }
@@ -123,13 +115,7 @@ private struct StatusCard: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            Image(systemName: "cpu.fill")
-                .font(.system(size: 24, weight: .medium))
-                .foregroundStyle(.white)
-                .symbolEffect(.pulse, isActive: busy)
-                .frame(width: 52, height: 52)
-                .background(tint.gradient, in: .rect(cornerRadius: 14, style: .continuous))
-                .animation(.smooth, value: tint)
+            ActivityTile(activity: model.activity, size: 52)
             VStack(alignment: .leading, spacing: 5) {
                 Text(model.loadedModel?.title ?? "Kein Modell geladen").font(.title3.weight(.semibold))
                 Text(state).font(.callout).foregroundStyle(.secondary).contentTransition(.opacity)
@@ -159,8 +145,20 @@ private struct StatusCard: View {
     }
 }
 
-/// What the figures mean, in plain sentences; the most serious first.
+/// The insights on a tinted card, the way the dashboard shows them.
 private struct InsightsCard: View {
+    let insights: [Insight]
+
+    var body: some View {
+        InsightList(insights: insights)
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(InsightList.tint(insights.first?.level ?? .good).opacity(0.12), in: .rect(cornerRadius: 16, style: .continuous))
+    }
+}
+
+/// What the figures mean, in plain sentences; the most serious first.
+struct InsightList: View {
     let insights: [Insight]
 
     var body: some View {
@@ -179,9 +177,6 @@ private struct InsightsCard: View {
                 .accessibilityElement(children: .combine)
             }
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Self.tint(insights.first?.level ?? .good).opacity(0.12), in: .rect(cornerRadius: 16, style: .continuous))
         .animation(.snappy, value: insights)
     }
 
@@ -193,7 +188,7 @@ private struct InsightsCard: View {
         }
     }
 
-    private static func tint(_ level: Insight.Level) -> Color {
+    static func tint(_ level: Insight.Level) -> Color {
         switch level {
         case .good: .green
         case .note: .blue

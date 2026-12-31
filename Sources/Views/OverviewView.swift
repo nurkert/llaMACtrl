@@ -7,7 +7,6 @@ import SwiftUI
 
 struct OverviewView: View {
     @Environment(AppModel.self) private var model
-    @AppStorage(ServerCommand.keepsLogKey) private var keepsLog = false
     @State private var selectedKey: APIKey.ID?
 
     private var key: APIKey? { model.keys.first { $0.id == selectedKey } ?? model.keys.first }
@@ -20,6 +19,13 @@ struct OverviewView: View {
                 if let item = model.primaryModel { FactsRow(item: item) }
             } header: {
                 Hero()
+            }
+
+            Section {
+                InsightList(insights: Insight.all(system: model.dashboard.system, isSwapping: model.dashboard.isSwapping,
+                                                  metrics: model.dashboard.metrics, slots: model.dashboard.slots,
+                                                  serverRuns: model.server.state == .running,
+                                                  modelLoaded: model.loadedModel != nil))
             }
 
             if model.models.count > 1 {
@@ -65,17 +71,6 @@ struct OverviewView: View {
             }
 
             Section {
-                KeepWarmToggle()
-                Toggle("Server mit der App starten", isOn: $model.startsWithApp)
-                Toggle("Protokoll schreiben", isOn: $keepsLog)
-            } header: {
-                Text("Verhalten")
-            } footer: {
-                Text(keepsLog ? "Das Protokoll enthält Zeiten und Token-Zahlen, keine Inhalte. Es gilt ab dem nächsten Start des Servers."
-                     : "Der Server schreibt nichts mit: keine Anfragen, keine Antworten, kein Protokoll.")
-            }
-
-            Section {
                 LabeledContent("Auf diesem Mac") { StatusBadge(text: "\(model.host):\(model.port)", tint: model.server.state == .running ? .green : .gray) }
                 if model.system?.agents.contains(where: { $0.id.hasSuffix("open-webui") }) == true {
                     LabeledContent("Open WebUI im Heimnetz") {
@@ -99,7 +94,7 @@ struct OverviewView: View {
             }
 
             if let agents = model.system?.agents, !agents.isEmpty {
-                Section("Dienste") {
+                Section {
                     FlowLayout(spacing: 8) {
                         ForEach(agents) { agent in
                             StatusBadge(text: agent.title, tint: agent.state == .running ? .green : agent.state == .waiting ? .blue : .red)
@@ -110,15 +105,18 @@ struct OverviewView: View {
                         }
                     }
                     .padding(.vertical, 2)
+                } header: {
+                    Text("Dienste")
+                } footer: {
+                    HStack {
+                        Spacer()
+                        Button("Dienste verwalten") { model.pane = .operation }.buttonStyle(.link)
+                    }
                 }
             }
         }
         .formStyle(.grouped)
         .animation(.snappy, value: model.reachableInTunnel)
-        .task {
-            if model.system == nil { await model.refreshSystem() }
-            await model.dashboard.run(app: model)
-        }
     }
 }
 
@@ -214,27 +212,9 @@ private struct Hero: View {
 
     private var state: ServerState { model.server.state }
 
-    // Running and ready is green even before the model loads; grey would read as "off".
-    private var tint: Color {
-        guard state == .running else { return state.tint }
-        switch model.primaryStatus {
-        case .loading: return .orange
-        case .sleeping: return .indigo
-        default: return .green
-        }
-    }
-
     var body: some View {
         VStack(spacing: 14) {
-            Image(systemName: state == .running ? "cpu.fill" : "cpu")
-                .font(.system(size: 40, weight: .medium))
-                .foregroundStyle(.white)
-                .contentTransition(.symbolEffect(.replace))
-                .symbolEffect(.pulse, isActive: state.isBusy || model.primaryStatus == .loading)
-                .frame(width: 84, height: 84)
-                .background(tint.gradient, in: .rect(cornerRadius: 22, style: .continuous))
-                .shadow(color: tint.opacity(0.35), radius: 14, y: 6)
-                .animation(.smooth, value: tint)
+            ActivityTile(activity: model.activity, tint: state.isFailure ? .red : nil)
 
             VStack(spacing: 4) {
                 Text(model.primaryModel?.title ?? "Kein Modell")

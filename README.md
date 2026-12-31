@@ -91,3 +91,6 @@ with that version and publishes it with the command line tool and checksums.
 ## Licence
 
 GPL-3.0, see [LICENSE](LICENSE).
+
+The status orbs are [Thinking orbs](https://libraries.dev/orbs) by Jakub Antalik, MIT licensed;
+their source and licence are in `Sources/Vendor/ThinkingOrbs`.

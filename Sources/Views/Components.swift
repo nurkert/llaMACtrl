@@ -242,3 +242,59 @@ struct RowMenu<Content: View>: View {
         .accessibilityLabel("Weitere Aktionen")
     }
 }
+
+/// What the server is doing, as one of the dotted orbs (ThinkingOrbs, vendored under Sources/Vendor).
+/// One activity, one animation, everywhere in the app: the overview, the dashboard, the toolbar.
+enum Activity: Equatable {
+    case off, connecting, loading, idle, reading, writing
+
+    var orb: OrbState {
+        switch self {
+        case .off, .idle: .breathing
+        case .connecting: .connecting
+        case .loading: .weaving
+        case .reading: .searching
+        case .writing: .composing
+        }
+    }
+
+    var tint: Color {
+        switch self {
+        case .off: .gray
+        case .connecting, .loading: .orange
+        case .idle: .blue
+        case .reading: .mint
+        case .writing: .green
+        }
+    }
+}
+
+extension AppModel {
+    var activity: Activity {
+        switch server.state {
+        case .stopped, .failed: return .off
+        case .starting, .stopping: return .connecting
+        case .running:
+            if primaryStatus == .loading { return .loading }
+            guard loadedModel != nil else { return .off }
+            if dashboard.slots.contains(where: \.isReading) { return .reading }
+            return dashboard.slots.contains(where: \.isProcessing) ? .writing : .idle
+        }
+    }
+}
+
+/// The orb on a tinted tile, the app's large status glyph. It stands still while the server is off.
+struct ActivityTile: View {
+    let activity: Activity
+    var size: CGFloat = 84
+    /// The failed state keeps its red even though nothing moves.
+    var tint: Color?
+
+    var body: some View {
+        ThinkingOrb(state: activity.orb, size: .px64, theme: .dark, paused: activity == .off, displaySize: size * 0.72)
+            .frame(width: size, height: size)
+            .background((tint ?? activity.tint).gradient, in: .rect(cornerRadius: size * 0.26, style: .continuous))
+            .shadow(color: (tint ?? activity.tint).opacity(0.35), radius: size / 6, y: size / 14)
+            .animation(.smooth, value: activity)
+    }
+}

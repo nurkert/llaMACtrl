@@ -106,10 +106,7 @@ private struct MessageView: View {
                     }
                 }
                 if isStreaming && message.parts.isEmpty {
-                    Image(systemName: "ellipsis")
-                        .font(.title3)
-                        .foregroundStyle(.secondary)
-                        .symbolEffect(.variableColor.iterative, isActive: true)
+                    ThinkingOrb(state: .searching, size: .px20)
                         .accessibilityLabel("Antwort kommt")
                 }
                 if let error = message.error {
@@ -139,8 +136,11 @@ private struct ThinkingView: View {
                 withAnimation(.snappy) { isExpanded.toggle() }
             } label: {
                 HStack(spacing: 5) {
-                    Image(systemName: "sparkle")
-                        .symbolEffect(.pulse, isActive: isActive)
+                    if isActive {
+                        ThinkingOrb(state: .solving, size: .px20)
+                    } else {
+                        Image(systemName: "sparkle")
+                    }
                     Text(isActive ? "Denkt nach …" : "Gedanken")
                     Image(systemName: "chevron.right")
                         .imageScale(.small)
