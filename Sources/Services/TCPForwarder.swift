@@ -27,8 +27,14 @@ nonisolated final class TCPForwarder: @unchecked Sendable {
     // nil lets everyone in; the app always passes a set, only tests leave it open.
     private var allowedSources: Set<String>?
 
+    /// Also ends the connections of every source that is no longer on the list: a device that was
+    /// switched off must not keep sending requests over a connection it opened before.
     func setAllowedSources(_ sources: Set<String>?) {
-        lock.withLock { allowedSources = sources }
+        let revoked = lock.withLock {
+            allowedSources = sources
+            return pairs.values.filter { pair in sources.map { !$0.contains(pair.source) } ?? false }
+        }
+        revoked.forEach { $0.abort() }
     }
 
     private func admits(_ source: String) -> Bool {
@@ -67,11 +73,12 @@ nonisolated final class TCPForwarder: @unchecked Sendable {
                 $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { accept(listener, $0, &length) }
             }), client >= 0 {
                 defer { length = socklen_t(MemoryLayout<sockaddr_in>.size) }
-                guard let self, self.admits(Self.address(of: peer)) else {
+                let origin = Self.address(of: peer)
+                guard let self, self.admits(origin) else {
                     close(client)
                     continue
                 }
-                self.forward(client, to: targetPort)
+                self.forward(client, from: origin, to: targetPort)
             }
         }
         source.setCancelHandler { close(listener) }
@@ -89,7 +96,7 @@ nonisolated final class TCPForwarder: @unchecked Sendable {
         active.forEach { $0.abort() }
     }
 
-    private func forward(_ client: Int32, to port: Int) {
+    private func forward(_ client: Int32, from origin: String, to port: Int) {
         let upstream = socket(AF_INET, SOCK_STREAM, 0)
         guard upstream >= 0, var target = Self.socketAddress("127.0.0.1", port: port),
               withUnsafePointer(to: &target, {
@@ -106,7 +113,7 @@ nonisolated final class TCPForwarder: @unchecked Sendable {
             setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size))
         }
 
-        let pair = SocketPair(client: client, upstream: upstream)
+        let pair = SocketPair(client: client, upstream: upstream, source: origin)
         let key = ObjectIdentifier(pair)
         pair.onClose = { [weak self] in _ = self?.lock.withLock { self?.pairs.removeValue(forKey: key) } }
         lock.withLock { pairs[key] = pair }
@@ -137,13 +144,16 @@ nonisolated final class TCPForwarder: @unchecked Sendable {
 nonisolated private final class SocketPair: @unchecked Sendable {
     private let client: Int32
     private let upstream: Int32
+    /// The address the connection came from.
+    let source: String
     private let lock = NSLock()
     private var finishedPumps = 0
     var onClose: (() -> Void)?
 
-    init(client: Int32, upstream: Int32) {
+    init(client: Int32, upstream: Int32, source: String) {
         self.client = client
         self.upstream = upstream
+        self.source = source
     }
 
     func run() {

@@ -36,6 +36,9 @@ func mask(_ value: String) -> String { "\(value.prefix(12))…\(value.suffix(4))
 /// Keeps the forwarder on the tunnel address across WireGuard reconnects.
 func forward(address: String, port: Int) -> Never {
     let forwarder = TCPForwarder()
+    // Nobody gets in unless the list names them; it is read again on every round, so switching
+    // a device off in the app takes effect here within seconds and ends its open connections.
+    forwarder.setAllowedSources(TunnelAllowList.read())
     nonisolated(unsafe) var active = false
     func log(_ message: String) { print("\(Date.now.formatted(.iso8601)) \(message)") }
     setvbuf(stdout, nil, _IOLBF, 0)
@@ -57,6 +60,7 @@ func forward(address: String, port: Int) -> Never {
             _ = done.wait(timeout: .now() + 5)
             if active { log("leite \(address):\(port) an 127.0.0.1:\(port) weiter") }
         }
+        forwarder.setAllowedSources(TunnelAllowList.read())
         sleep(5)
     }
 }

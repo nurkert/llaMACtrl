@@ -33,6 +33,9 @@ nonisolated enum Paths {
         home.appending(path: "Library/LaunchAgents/com.github.nurkert.llama-control.server-agent.plist")
     }
     static var piModels: URL { home.appending(path: ".pi/agent/models.json") }
+    /// The tunnel addresses that may use the API, one per line. The app writes it, and the forwarding
+    /// service reads it, so both let the same devices in.
+    static var tunnelAllow: URL { root.appending(path: "tunnel-allow") }
     /// While this file exists the keep-warm service does nothing.
     static var warmOff: URL { root.appending(path: ".warm-off") }
     static var loginAgents: URL { home.appending(path: "Library/LaunchAgents") }

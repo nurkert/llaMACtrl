@@ -293,6 +293,16 @@ private let hybrid = GGUFBuilder(
     }
 }
 
+@Suite struct TunnelAllowListTests {
+    @Test func onlyAllowedDevicesAreWrittenAndAMissingFileAdmitsNobody() {
+        let devices = [TunnelDevice(ip: "10.0.0.3", name: "a", isAllowed: true), TunnelDevice(ip: "10.0.0.2", name: "b"),
+                       TunnelDevice(ip: "10.0.0.1", name: "c", isAllowed: true)]
+        #expect(TunnelAllowList.render(devices) == "10.0.0.1\n10.0.0.3\n")
+        #expect(TunnelAllowList.parse("10.0.0.1\n # note\n\n 10.0.0.3 \n") == ["10.0.0.1", "10.0.0.3"])
+        #expect(TunnelAllowList.parse("").isEmpty)
+    }
+}
+
 @Suite struct InsightTests {
     private func sample(swap: Int64 = 0, pressure: SystemSample.Pressure = .normal) -> SystemSample {
         var sample = SystemSample(memoryUsed: 30 << 30, memoryTotal: 48 << 30, swapUsed: swap, load: 1, diskFree: 200 << 30)

@@ -5,6 +5,26 @@
 
 import Foundation
 
+/// The allow list as the forwarding service reads it: a missing or empty file lets nobody in.
+nonisolated enum TunnelAllowList {
+    static func parse(_ text: String) -> Set<String> {
+        Set(text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !$0.hasPrefix("#") })
+    }
+
+    static func render(_ devices: [TunnelDevice]) -> String {
+        devices.filter(\.isAllowed).map(\.ip).sorted().joined(separator: "\n") + "\n"
+    }
+
+    static func read() -> Set<String> {
+        parse((try? String(contentsOf: Paths.tunnelAllow, encoding: .utf8)) ?? "")
+    }
+
+    static func write(_ devices: [TunnelDevice]) {
+        try? Data(render(devices).utf8).write(to: Paths.tunnelAllow, options: .atomic)
+    }
+}
+
 nonisolated struct TunnelDevice: Codable, Identifiable, Hashable {
     var ip: String
     var name: String

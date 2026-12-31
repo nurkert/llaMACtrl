@@ -47,6 +47,7 @@ final class AppModel {
     var tunnelDevices: [TunnelDevice] {
         didSet {
             Self.defaults.set(try? JSONEncoder().encode(tunnelDevices), forKey: "tunnelDevices")
+            TunnelAllowList.write(tunnelDevices)
             tunnel.setAllowedSources(Set(tunnelDevices.filter(\.isAllowed).map(\.ip)))
         }
     }
@@ -117,6 +118,7 @@ final class AppModel {
 
     func launch() async {
         Paths.prepareRoot()
+        TunnelAllowList.write(tunnelDevices)
         reload()
         await refreshSystem()
         if system?.serviceInstalled == true || system?.loginServiceInstalled == true {
