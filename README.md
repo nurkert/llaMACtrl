@@ -58,3 +58,7 @@ The folder is created on first launch and is readable only by you.
 ## Contributing
 
 `Tools/check-secrets.sh` must pass before a push; the test workflow runs it together with `swift test`.
+
+## Licence
+
+GPL-3.0, see [LICENSE](LICENSE).
