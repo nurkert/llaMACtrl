@@ -14,6 +14,7 @@ struct OperationView: View {
             ServiceSection()
             if let system = model.system {
                 if !system.agents.isEmpty { AgentsSection(agents: system.agents) }
+                WarmSection()
                 SystemSection(system: system, gpuLimit: $gpuLimit)
                 EngineSection(system: system)
             } else {
@@ -89,6 +90,28 @@ private struct ServiceSection: View {
             Text("Server-Dienst")
         } footer: {
             Text("Als Dienst übernimmt macOS den Server: Er kommt nach einem Absturz von selbst zurück. Einrichten und Entfernen fragen einmal nach dem Admin-Passwort, Starten und Stoppen nicht.")
+        }
+    }
+}
+
+/// One switch: should a model always be in memory?
+private struct WarmSection: View {
+    @State private var keepsWarm = !FileManager.default.fileExists(atPath: Paths.warmOff.path)
+
+    var body: some View {
+        Section {
+            Toggle("Modell immer geladen halten", isOn: $keepsWarm)
+                .onChange(of: keepsWarm) { _, isOn in
+                    if isOn {
+                        try? FileManager.default.removeItem(at: Paths.warmOff)
+                    } else {
+                        FileManager.default.createFile(atPath: Paths.warmOff.path, contents: nil)
+                    }
+                }
+        } header: {
+            Text("Warmhalten")
+        } footer: {
+            Text("Ein Modell verlässt den Speicher nur, wenn eine Anfrage ein anderes verlangt. Nach einem Neustart oder Absturz wird das zuletzt genutzte innerhalb von 20 Sekunden wieder geladen. Zum Entladen von Hand diesen Schalter ausstellen.")
         }
     }
 }

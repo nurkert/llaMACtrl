@@ -26,6 +26,8 @@ nonisolated enum Paths {
         home.appending(path: "Library/LaunchAgents/com.github.nurkert.llama-control.server-agent.plist")
     }
     static var piModels: URL { home.appending(path: ".pi/agent/models.json") }
+    /// While this file exists the keep-warm service does nothing.
+    static var warmOff: URL { root.appending(path: ".warm-off") }
     static var loginAgents: URL { home.appending(path: "Library/LaunchAgents") }
     static var piAuth: URL { home.appending(path: ".pi/agent/auth.json") }
 

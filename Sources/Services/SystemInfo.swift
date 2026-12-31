@@ -104,6 +104,7 @@ nonisolated struct LoginAgent: Equatable, Sendable, Identifiable {
         ("server-agent", "Server", "API auf 127.0.0.1:8080", "server.rack"),
         ("forward", "WireGuard-Weiterleitung", "Reicht die API an die Tunnel-Adresse weiter", "arrow.left.arrow.right"),
         ("open-webui", "Open WebUI", "Chat im Heimnetz auf Port 3000", "bubble.left.and.bubble.right"),
+        ("keep-warm", "Warmhalten", "Lädt das zuletzt genutzte Modell, sobald keines geladen ist", "flame"),
         ("pi-sync", "Pi-Abgleich", "Trägt geänderte Modelle in Pi ein", "arrow.triangle.2.circlepath"),
         ("wg-watchdog", "WireGuard-Wächter", "Startet den Tunnel neu, wenn er hängt", "eye"),
     ]
