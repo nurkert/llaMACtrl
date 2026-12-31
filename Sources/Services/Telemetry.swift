@@ -60,6 +60,12 @@ nonisolated struct SlotState: Equatable, Sendable, Identifiable {
     var decoded: Int
     /// Prompt tokens read so far for the current request.
     var promptProcessed = 0
+    /// Prompt tokens the slot still had from the request before and did not read again.
+    var promptCached = 0
+
+    /// Prompt tokens this request has to read, and whether it is still doing so.
+    var promptToRead: Int { max(promptTokens - promptCached, 0) }
+    var isReading: Bool { isProcessing && decoded == 0 }
 
     static func parse(_ data: Data) -> [SlotState] {
         guard let list = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return [] }
@@ -71,7 +77,8 @@ nonisolated struct SlotState: Equatable, Sendable, Identifiable {
                              isProcessing: slot["is_processing"] as? Bool ?? false,
                              promptTokens: slot["n_prompt_tokens"] as? Int ?? 0,
                              decoded: next?["n_decoded"] as? Int ?? 0,
-                             promptProcessed: slot["n_prompt_tokens_processed"] as? Int ?? 0)
+                             promptProcessed: slot["n_prompt_tokens_processed"] as? Int ?? 0,
+                             promptCached: slot["n_prompt_tokens_cache"] as? Int ?? 0)
         }
     }
 }

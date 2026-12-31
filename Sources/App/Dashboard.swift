@@ -69,8 +69,8 @@ final class Dashboard {
         // The server's totals only move when a request ends, so the live speed comes from the slots.
         let now = Date.now
         let seconds = lastTime.map { now.timeIntervalSince($0) } ?? 0
-        append(Self.rate(from: lastSlots, to: slots, seconds: seconds, of: \.decoded), to: &speed)
-        append(Self.rate(from: lastSlots, to: slots, seconds: seconds, of: \.promptProcessed), to: &reading)
+        append(smoothed(Self.rate(from: lastSlots, to: slots, seconds: seconds, of: \.decoded), after: speed), to: &speed)
+        append(smoothed(Self.rate(from: lastSlots, to: slots, seconds: seconds, of: \.promptProcessed), after: reading), to: &reading)
         lastSlots = slots
         lastTime = now
     }
@@ -84,6 +84,15 @@ final class Dashboard {
             return sum + (slot[keyPath: count] >= before ? slot[keyPath: count] - before : slot[keyPath: count])
         }
         return Double(tokens) / seconds
+    }
+
+    /// The server reports progress in batches, so single readings jump between zero and double;
+    /// the mean with the two readings before is what the eye should see. A full stop stays a stop.
+    private func smoothed(_ value: Double, after series: [Point]) -> Double {
+        let recent = series.suffix(2).map(\.value)
+        guard value > 0 || recent.contains(where: { $0 > 0 }) else { return 0 }
+        guard value > 0 || recent.last ?? 0 > 0 else { return 0 }
+        return (recent.reduce(0, +) + value) / Double(recent.count + 1)
     }
 
     private func append(_ value: Double, to series: inout [Point]) {

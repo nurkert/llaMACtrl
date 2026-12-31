@@ -12,7 +12,7 @@ struct DashboardView: View {
     private var board: Dashboard { model.dashboard }
     // Two charts per row: four never fit, and three leave one alone on the next row.
     private let wide = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
-    private let narrow = [GridItem(.adaptive(minimum: 190), spacing: 14)]
+    private let narrow = Array(repeating: GridItem(.flexible(), spacing: 14), count: 4)
 
     var body: some View {
         ScrollView {
@@ -115,7 +115,10 @@ private struct StatusCard: View {
     private var state: String {
         guard model.server.state == .running else { return model.statusLine }
         guard model.loadedModel != nil else { return "Server läuft, kein Modell geladen" }
-        return busy ? "Arbeitet" : "Bereit, wartet auf Anfragen"
+        if let reading = board.slots.first(where: \.isReading) {
+            return "Liest einen Prompt: \(DashboardView.tokens(Double(reading.promptProcessed))) von \(DashboardView.tokens(Double(reading.promptToRead))) Tokens"
+        }
+        return busy ? "Schreibt eine Antwort" : "Bereit, wartet auf Anfragen"
     }
 
     var body: some View {
@@ -437,8 +440,9 @@ private struct RequestsCard: View {
                         Text("Platz \(slot.id + 1)").frame(width: 60, alignment: .leading)
                         ProgressView(value: Double(min(slot.promptTokens + slot.decoded, slot.context)),
                                      total: Double(max(slot.context, 1)))
-                        Text(slot.isProcessing ? "schreibt, \(slot.decoded) Tokens" : "frei")
-                            .font(.caption).foregroundStyle(.secondary).frame(width: 130, alignment: .leading)
+                        Text(slot.isReading ? "liest \(DashboardView.tokens(Double(slot.promptProcessed))) von \(DashboardView.tokens(Double(slot.promptToRead)))"
+                             : slot.isProcessing ? "schreibt, \(slot.decoded) Tokens" : "frei")
+                            .font(.caption).monospacedDigit().foregroundStyle(.secondary).frame(width: 150, alignment: .leading)
                         Text("\(DashboardView.tokens(Double(slot.promptTokens + slot.decoded))) von \(ModelSettings.contextLabel(slot.context))")
                             .font(.caption).monospacedDigit().foregroundStyle(.secondary)
                             .frame(width: 120, alignment: .trailing)
