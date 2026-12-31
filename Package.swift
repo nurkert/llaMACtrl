@@ -19,8 +19,8 @@ let package = Package(
         .executableTarget(name: "LlamaControl", path: "Tools/llamactl", swiftSettings: settings),
         .testTarget(
             name: "LlamaControlTests", path: ".",
-            exclude: ["Resources", "Sources/App", "Sources/Views", "Tools", "project.yml", "Llama Control.xcodeproj"],
-            sources: ["Sources/Model", "Sources/Services", "Tests"],
+            exclude: ["Resources", "Sources/App/LlamaControlApp.swift", "Sources/Views", "Tools", "project.yml", "Llama Control.xcodeproj"],
+            sources: ["Sources/Model", "Sources/Services", "Sources/App", "Tests"],
             swiftSettings: settings),
     ]
 )

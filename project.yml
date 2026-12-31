@@ -47,6 +47,8 @@ targets:
       - path: Tests
       - path: Sources/Model
       - path: Sources/Services
+      - path: Sources/App
+        excludes: ["LlamaControlApp.swift"]
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
