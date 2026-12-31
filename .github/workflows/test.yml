@@ -4,10 +4,15 @@ on:
   push:
     branches: [main]
   pull_request:
+  # The release workflow runs the same jobs before it publishes anything.
+  workflow_call:
 
 concurrency:
-  group: tests-${{ github.ref }}
+  group: tests-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
   test:
@@ -16,20 +21,32 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v5
+      # actions/checkout sets up a SHA-1 repository and cannot fetch this one, which is SHA-256.
+      - name: Checkout
+        run: |
+          git init -q --object-format=sha256 .
+          git fetch -q --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_REF"
+          git checkout -q FETCH_HEAD
       - name: Toolchain
         run: swift --version
       - name: Unit tests
         run: swift test
       - name: Command line tool builds
         run: swift build -c release --product llamactl
+      - name: App builds
+        run: |
+          Tools/build-app.sh
+          codesign --verify --deep --strict "build/Llama Control.app"
 
   secrets:
     name: no secrets or private addresses
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
+      - name: Checkout
+        run: |
+          git init -q --object-format=sha256 .
+          git fetch -q --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_REF"
+          git checkout -q FETCH_HEAD
       - name: Scan the tree
         run: Tools/check-secrets.sh
