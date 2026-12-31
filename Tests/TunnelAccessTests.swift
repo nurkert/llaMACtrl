@@ -64,8 +64,8 @@ To                         Action      From
 @Suite struct SSHConfigTests {
     @Test func `host aliases are found by their address`() {
         let config = """
-        Host webservices
-            HostName 198.51.100.102
+        Host hub
+            HostName 203.0.113.10
         Host rapive pi4
             HostName 10.0.0.2
             ProxyCommand ~/.local/bin/ssh-via-wg.sh %h %p
@@ -74,11 +74,11 @@ To                         Action      From
         """
         let names = SSHConfig.names(in: config)
         #expect(names["10.0.0.2"] == "rapive")
-        #expect(names["198.51.100.102"] == "webservices")
+        #expect(names["203.0.113.10"] == "hub")
         #expect(names["10.0.0.9"] == nil)
     }
 
-    @Test(arguments: ["webservices", "user@host.example", "jet-son_1"])
+    @Test(arguments: ["hub", "user@host.example", "jet-son_1"])
     func `safe hosts`(host: String) {
         #expect(SSHConfig.isSafeHost(host))
     }

@@ -58,7 +58,9 @@ nonisolated struct RouterClient: Sendable {
 
     private func request(path: String, model: String) -> URLRequest {
         var request = request(path: path)
-        request.url?.append(queryItems: [URLQueryItem(name: "model", value: model)])
+        // Watching must never load a model: without this a poll with a stale name, sent just after
+        // a client switched models, would make the router swap the old one back in.
+        request.url?.append(queryItems: [URLQueryItem(name: "model", value: model), URLQueryItem(name: "autoload", value: "false")])
         return request
     }
 
