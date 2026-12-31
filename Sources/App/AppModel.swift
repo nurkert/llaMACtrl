@@ -26,6 +26,7 @@ final class AppModel {
     var pane: Pane = .overview
     /// The one temporary conversation of the chat pane.
     let chat = ChatSession()
+    let dashboard = Dashboard()
     var errorMessage: String?
 
     var host: String { didSet { Self.defaults.set(host, forKey: "host") } }

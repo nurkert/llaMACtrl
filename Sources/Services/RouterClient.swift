@@ -46,6 +46,22 @@ nonisolated struct RouterClient: Sendable {
     func load(_ model: String) async throws { try await post("models/load", model: model) }
     func unload(_ model: String) async throws { try await post("models/unload", model: model) }
 
+    /// The loaded model's counters; the router passes the request on to it.
+    func metrics(model: String) async throws -> ServerMetrics {
+        let (data, _) = try await send(request(path: "metrics", model: model))
+        return ServerMetrics.parse(String(decoding: data, as: UTF8.self))
+    }
+
+    func slots(model: String) async throws -> [SlotState] {
+        SlotState.parse(try await send(request(path: "slots", model: model)).0)
+    }
+
+    private func request(path: String, model: String) -> URLRequest {
+        var request = request(path: path)
+        request.url?.append(queryItems: [URLQueryItem(name: "model", value: model)])
+        return request
+    }
+
     private func post(_ path: String, model: String) async throws {
         var request = request(path: path)
         request.httpMethod = "POST"

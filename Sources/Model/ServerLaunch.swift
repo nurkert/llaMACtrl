@@ -16,7 +16,9 @@ nonisolated enum ServerCommand {
     static func arguments(host: String, port: Int, keepsLog: Bool = ServerCommand.keepsLog) -> [String] {
         ["--models-preset", Paths.presets.path, "--models-max", "1",
          "--host", host, "--port", String(port),
-         "--api-key-file", Paths.keys.path] + (keepsLog ? [] : ["--log-disable"])
+         "--api-key-file", Paths.keys.path,
+         // Counters for the dashboard; they live in the server's memory only.
+         "--metrics"] + (keepsLog ? [] : ["--log-disable"])
     }
 
     static let keepsLogKey = "keepsServerLog"

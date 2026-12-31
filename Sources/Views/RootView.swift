@@ -19,6 +19,7 @@ struct RootView: View {
             Group {
                 switch model.pane {
                 case .overview: OverviewView()
+                case .dashboard: DashboardView()
                 case .chat: ChatView(session: model.chat)
                 case .models: ModelsView()
                 case .operation: OperationView()

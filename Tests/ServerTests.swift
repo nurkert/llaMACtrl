@@ -222,6 +222,49 @@ private let hybrid = GGUFBuilder(
     }
 }
 
+@Suite struct TelemetryTests {
+    @Test func theServerCountersAreReadFromPrometheusText() {
+        let metrics = ServerMetrics.parse("""
+            # HELP llamacpp:prompt_tokens_total Number of prompt tokens processed.
+            # TYPE llamacpp:prompt_tokens_total counter
+            llamacpp:prompt_tokens_total 15214
+            llamacpp:prompt_seconds_total 52.1
+            llamacpp:tokens_predicted_total 600
+            llamacpp:tokens_predicted_seconds_total 30
+            llamacpp:requests_processing 1
+            llamacpp:requests_deferred 2
+            """)
+        #expect(metrics.promptTokens == 15214)
+        #expect(metrics.generationSpeed == 20)
+        #expect(metrics.processing == 1)
+        #expect(metrics.deferred == 2)
+        #expect(ServerMetrics.parse("").generationSpeed == nil)
+    }
+
+    @Test func slotsAreReadWithEitherShapeOfTheNextToken() {
+        let json = #"[{"id":0,"n_ctx":262144,"is_processing":true,"n_prompt_tokens":990,"next_token":[{"n_decoded":42}]},{"id":1,"n_ctx":262144,"is_processing":false,"next_token":{"n_decoded":7}}]"#
+        let slots = SlotState.parse(Data(json.utf8))
+        #expect(slots.count == 2)
+        #expect(slots[0] == SlotState(id: 0, context: 262144, isProcessing: true, promptTokens: 990, decoded: 42))
+        #expect(slots[1].decoded == 7)
+        #expect(SlotState.parse(Data("{}".utf8)).isEmpty)
+    }
+
+    @Test func theGraphicsDriverLineGivesLoadAndMemory() {
+        let reading = SystemSample.parseGraphics(#""PerformanceStatistics" = {"In use system memory"=32341639168,"Device Utilization %"=95}"#)
+        #expect(reading.percent == 95)
+        #expect(reading.memory == 32341639168)
+        #expect(SystemSample.parseGraphics("").percent == nil)
+    }
+
+    @Test func speedIsTheCounterGrowthPerSecondAndZeroAfterARestart() {
+        let start = Date(timeIntervalSince1970: 1000)
+        #expect(Dashboard.rate(from: (100, start), to: 140, at: start.addingTimeInterval(2)) == 20)
+        #expect(Dashboard.rate(from: (100, start), to: 5, at: start.addingTimeInterval(2)) == 0)
+        #expect(Dashboard.rate(from: nil, to: 5, at: start) == 0)
+    }
+}
+
 @Suite struct MemoryEstimateTests {
     @Test func `the table on disk leaves the GPU`() throws {
         let info = try GGUFReader.parse(hybrid.data())
