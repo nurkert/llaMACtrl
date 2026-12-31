@@ -26,12 +26,12 @@ final class Dashboard {
     static let capacity = 150  // five minutes
 
     private var tick = 0
-    private var last: (generated: Double, time: Date)?
+    private var lastSlots: [SlotState] = []
+    private var lastTime: Date?
     private var lastSwapOuts: UInt64?
     /// True when pages went to swap during the last minute.
     var isSwapping: Bool { swapTicks > 0 }
     private var swapTicks = 0
-    private var lastRead: (generated: Double, time: Date)?
 
     /// Tokens per second over the last interval, all requests together.
     var currentSpeed: Double { speed.last?.value ?? 0 }
@@ -55,7 +55,7 @@ final class Dashboard {
         append(Double(sample.memoryUsed) / 1_073_741_824, to: &memory)
 
         let model = app.loadedModel?.id
-        if model != loadedModel { last = nil; lastRead = nil }
+        if model != loadedModel { lastSlots = [] }
         loadedModel = model
         guard let model, app.server.state == .running else {
             metrics = nil
@@ -66,17 +66,24 @@ final class Dashboard {
         }
         slots = (try? await app.client.slots(model: model)) ?? []
         metrics = try? await app.client.metrics(model: model)
-        append(Self.rate(from: last, to: metrics?.generatedTokens, at: .now), to: &speed)
-        if let generated = metrics?.generatedTokens { last = (generated, .now) }
-        append(Self.rate(from: lastRead, to: metrics?.promptTokens, at: .now), to: &reading)
-        if let read = metrics?.promptTokens { lastRead = (read, .now) }
+        // The server's totals only move when a request ends, so the live speed comes from the slots.
+        let now = Date.now
+        let seconds = lastTime.map { now.timeIntervalSince($0) } ?? 0
+        append(Self.rate(from: lastSlots, to: slots, seconds: seconds, of: \.decoded), to: &speed)
+        append(Self.rate(from: lastSlots, to: slots, seconds: seconds, of: \.promptProcessed), to: &reading)
+        lastSlots = slots
+        lastTime = now
     }
 
-    /// Tokens per second between two readings of a counter; a counter that went back means the model restarted.
-    static func rate(from last: (generated: Double, time: Date)?, to generated: Double?, at now: Date) -> Double {
-        guard let last, let generated, generated >= last.generated else { return 0 }
-        let seconds = now.timeIntervalSince(last.time)
-        return seconds > 0 ? (generated - last.generated) / seconds : 0
+    /// Tokens per second between two readings of the slots, all working slots together.
+    /// A count that went back belongs to a new request and counts from zero.
+    static func rate(from last: [SlotState], to slots: [SlotState], seconds: Double, of count: KeyPath<SlotState, Int>) -> Double {
+        guard seconds > 0 else { return 0 }
+        let tokens = slots.filter(\.isProcessing).reduce(0) { sum, slot in
+            let before = last.first { $0.id == slot.id }?[keyPath: count] ?? slot[keyPath: count]
+            return sum + (slot[keyPath: count] >= before ? slot[keyPath: count] - before : slot[keyPath: count])
+        }
+        return Double(tokens) / seconds
     }
 
     private func append(_ value: Double, to series: inout [Point]) {

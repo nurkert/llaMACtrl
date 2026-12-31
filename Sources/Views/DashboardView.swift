@@ -10,7 +10,8 @@ struct DashboardView: View {
     @Environment(AppModel.self) private var model
 
     private var board: Dashboard { model.dashboard }
-    private let wide = [GridItem(.adaptive(minimum: 230), spacing: 14)]
+    // Two charts per row: four never fit, and three leave one alone on the next row.
+    private let wide = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
     private let narrow = [GridItem(.adaptive(minimum: 190), spacing: 14)]
 
     var body: some View {

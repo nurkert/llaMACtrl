@@ -58,6 +58,8 @@ nonisolated struct SlotState: Equatable, Sendable, Identifiable {
     var promptTokens: Int
     /// Tokens written for the current answer.
     var decoded: Int
+    /// Prompt tokens read so far for the current request.
+    var promptProcessed = 0
 
     static func parse(_ data: Data) -> [SlotState] {
         guard let list = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return [] }
@@ -68,7 +70,8 @@ nonisolated struct SlotState: Equatable, Sendable, Identifiable {
                              context: slot["n_ctx"] as? Int ?? 0,
                              isProcessing: slot["is_processing"] as? Bool ?? false,
                              promptTokens: slot["n_prompt_tokens"] as? Int ?? 0,
-                             decoded: next?["n_decoded"] as? Int ?? 0)
+                             decoded: next?["n_decoded"] as? Int ?? 0,
+                             promptProcessed: slot["n_prompt_tokens_processed"] as? Int ?? 0)
         }
     }
 }
@@ -120,7 +123,12 @@ nonisolated struct SystemSample: Equatable, Sendable {
     var processes: [ProcessUse] = []
 
     static let serverProcess = "llama-server"
-    var modelMemory: Int64 { processes.first { $0.name == Self.serverProcess }?.bytes ?? 0 }
+    /// The server's own memory or what the GPU holds, whichever is larger: the weights on the GPU
+    /// are not part of the process's resident size, and nothing else here uses the GPU to speak of.
+    var modelMemory: Int64 {
+        let resident = processes.first { $0.name == Self.serverProcess }?.bytes ?? 0
+        return resident > 0 ? min(max(resident, gpuMemory ?? 0), memoryUsed) : 0
+    }
     /// Used memory that is not the model: macOS and every other program.
     var otherMemory: Int64 { max(memoryUsed - modelMemory, 0) }
     var memoryFree: Int64 { max(memoryTotal - memoryUsed - fileCache, 0) }

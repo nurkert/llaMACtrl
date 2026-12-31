@@ -258,10 +258,13 @@ private let hybrid = GGUFBuilder(
     }
 
     @Test func speedIsTheCounterGrowthPerSecondAndZeroAfterARestart() {
-        let start = Date(timeIntervalSince1970: 1000)
-        #expect(Dashboard.rate(from: (100, start), to: 140, at: start.addingTimeInterval(2)) == 20)
-        #expect(Dashboard.rate(from: (100, start), to: 5, at: start.addingTimeInterval(2)) == 0)
-        #expect(Dashboard.rate(from: nil, to: 5, at: start) == 0)
+        func slot(_ decoded: Int, busy: Bool = true) -> SlotState {
+            SlotState(id: 0, context: 1000, isProcessing: busy, promptTokens: 0, decoded: decoded)
+        }
+        #expect(Dashboard.rate(from: [slot(100)], to: [slot(140)], seconds: 2, of: \.decoded) == 20)
+        #expect(Dashboard.rate(from: [slot(100)], to: [slot(6)], seconds: 2, of: \.decoded) == 3)
+        #expect(Dashboard.rate(from: [slot(100)], to: [slot(140, busy: false)], seconds: 2, of: \.decoded) == 0)
+        #expect(Dashboard.rate(from: [], to: [slot(140)], seconds: 2, of: \.decoded) == 0)
     }
 }
 
