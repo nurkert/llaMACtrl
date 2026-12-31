@@ -69,9 +69,21 @@ nonisolated enum ModelLibrary {
     /// a context it supports, MTP when it has a prediction head, the n-gram table on the SSD.
     @concurrent
     static func register(file: URL) async throws {
+        // The path goes into the preset file as it is. A line break would add settings of its own,
+        // and "#" or ";" start a comment there and cut the path short.
+        guard file.path.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) && $0 != "#" && $0 != ";" }) else {
+            throw AppError.server("Der Dateiname enthält Zeichen, die in der Konfiguration nicht erlaubt sind (#, ; oder Steuerzeichen). Bitte umbenennen.")
+        }
         let info = try? await GGUFReader.read(file)
-        let name = LocalModel.presetName(for: file.lastPathComponent)
         var document = try loadDocument()
+        // Two files can map to one name; the second gets a number instead of the first one's settings.
+        let base = LocalModel.presetName(for: file.lastPathComponent)
+        var name = base
+        var number = 2
+        while document.sections.contains(name) {
+            name = "\(base)-\(number)"
+            number += 1
+        }
         document.addSection(name, values: LocalModel.defaultPreset(path: file.path))
         if let info {
             var settings = ModelSettings(document: document, section: name)

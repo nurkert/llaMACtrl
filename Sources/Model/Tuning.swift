@@ -70,13 +70,17 @@ nonisolated struct Measurement: Equatable, Sendable {
 nonisolated extension IniDocument {
     mutating func setDraftTokens(_ count: Int?, in section: String) {
         guard let count else {
-            for key in ["spec-type", "spec-draft-n-max", "spec-draft-p-min"] { remove(key, in: section) }
+            // Only the drafting goes; text reuse (ngram-mod) is a separate setting and stays.
+            let others = ModelSettings.speculationTypes(in: self, section: section).filter { !$0.hasPrefix("draft-") }
+            if others.isEmpty { remove("spec-type", in: section) } else { set("spec-type", to: others.joined(separator: ","), in: section) }
+            for key in ["spec-draft-n-max", "spec-draft-p-min"] { remove(key, in: section) }
             return
         }
+        let types = ModelSettings.speculationTypes(in: self, section: section)
         // An existing draft type stays; a new one follows the draft file, and without a file it is the built-in head.
-        if !ModelSettings.speculationTypes(in: self, section: section).contains(where: { $0.hasPrefix("draft-") }) {
+        if !types.contains(where: { $0.hasPrefix("draft-") }) {
             let file = value("spec-draft-model", in: section)?.lowercased() ?? ""
-            set("spec-type", to: file.contains("dflash") ? "draft-dflash" : "draft-mtp", in: section)
+            set("spec-type", to: ([file.contains("dflash") ? "draft-dflash" : "draft-mtp"] + types).joined(separator: ","), in: section)
         }
         set("spec-draft-n-max", to: String(count), in: section)
         if value("spec-draft-p-min", in: section) == nil { set("spec-draft-p-min", to: "0.6", in: section) }

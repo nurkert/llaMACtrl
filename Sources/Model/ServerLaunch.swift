@@ -61,12 +61,16 @@ nonisolated struct LaunchDaemon: Equatable, Sendable {
     }
 
     /// Copies a prepared plist into place, owned by root, and loads it. An older copy is unloaded first.
-    func installCommand(from staged: URL) -> String {
-        [
-            "/bin/launchctl bootout system/\(label) 2>/dev/null",
-            "/usr/bin/install -o root -g wheel -m 644 \(Shell.quote(staged.path)) \(Shell.quote(plistURL.path))",
-            "/bin/launchctl bootstrap system \(Shell.quote(plistURL.path))",
-        ].joined(separator: "; ")
+    /// The plist travels inside the command itself. A file staged in a folder the user can write to
+    /// could be swapped by any of the user's processes while the password dialog is open, and root
+    /// would install whatever was there.
+    func installCommand() throws -> String {
+        let encoded = try plist().base64EncodedString()
+        let target = Shell.quote(plistURL.path)
+        return "/bin/launchctl bootout system/\(label) 2>/dev/null; "
+            + "umask 022 && /bin/echo \(Shell.quote(encoded)) | /usr/bin/base64 -D -o \(target) && "
+            + "/usr/sbin/chown root:wheel \(target) && /bin/chmod 644 \(target) && "
+            + "/bin/launchctl bootstrap system \(target)"
     }
 
     var removeCommand: String {
@@ -129,12 +133,13 @@ nonisolated enum ServerSetup {
     /// The display may still sleep: nobody looks at it.
     static let powerCommand = "/usr/bin/pmset -a sleep 0 disksleep 0 autorestart 1 womp 1"
 
-    static func command(gpuLimit megabytes: Int, staged: URL) -> String {
-        [
+    /// Every step must succeed: joined with ";" a failed step would hide behind the last one's success.
+    static func command(gpuLimit megabytes: Int) throws -> String {
+        try [
             "/usr/sbin/sysctl iogpu.wired_limit_mb=\(megabytes)",
-            LaunchDaemon.gpuLimit(megabytes: megabytes).installCommand(from: staged),
+            "{ \(LaunchDaemon.gpuLimit(megabytes: megabytes).installCommand()); }",
             powerCommand,
-        ].joined(separator: "; ")
+        ].joined(separator: " && ")
     }
 
     /// Back to the macOS default for the GPU limit. Power settings stay as they are.

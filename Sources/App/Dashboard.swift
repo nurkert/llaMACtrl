@@ -40,6 +40,9 @@ final class Dashboard {
 
     /// Runs until the task is cancelled, which SwiftUI does when the dashboard leaves the screen.
     func run(app: AppModel) async {
+        // Readings from before the view went away would make the first speed a bogus average.
+        lastSlots = []
+        lastTime = nil
         while !Task.isCancelled {
             await sample(app: app)
             try? await Task.sleep(for: .seconds(Self.interval))

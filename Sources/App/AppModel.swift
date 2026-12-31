@@ -116,6 +116,7 @@ final class AppModel {
     var usesService: Bool { server.usesService }
 
     func launch() async {
+        Paths.prepareRoot()
         reload()
         await refreshSystem()
         if system?.serviceInstalled == true || system?.loginServiceInstalled == true {
@@ -142,9 +143,7 @@ final class AppModel {
             let wasActive = server.state.isActive
             await server.stop()
             let daemon = LaunchDaemon.server()
-            let staged = try Admin.stage(daemon)
-            defer { try? FileManager.default.removeItem(at: staged) }
-            try await Admin.run(daemon.installCommand(from: staged),
+            try await Admin.run(daemon.installCommand(),
                                 prompt: "Llama Control möchte den Server als Systemdienst einrichten.")
             server.useService(true, client: client)
             if wasActive || primaryModel != nil { await start() }
@@ -167,9 +166,7 @@ final class AppModel {
     /// Raises the GPU memory limit (also after every restart) and switches system sleep off.
     func prepareMac(gpuLimit megabytes: Int) async {
         await changeSystem {
-            let staged = try Admin.stage(LaunchDaemon.gpuLimit(megabytes: megabytes))
-            defer { try? FileManager.default.removeItem(at: staged) }
-            try await Admin.run(ServerSetup.command(gpuLimit: megabytes, staged: staged),
+            try await Admin.run(ServerSetup.command(gpuLimit: megabytes),
                                 prompt: "Llama Control möchte den Mac als Server einrichten.")
             needsRestart = server.state == .running
         }

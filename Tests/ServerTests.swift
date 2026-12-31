@@ -268,6 +268,31 @@ private let hybrid = GGUFBuilder(
     }
 }
 
+@Suite struct HostileFileTests {
+    /// A header with no tensors and one metadata entry of the given type and payload.
+    private func file(type: UInt32, payload: [UInt8], tensors: UInt64 = 0) -> Data {
+        var data = Data("GGUF".utf8)
+        func append<T: FixedWidthInteger>(_ value: T) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
+        append(UInt32(3)); append(tensors); append(UInt64(1))
+        append(UInt64(1)); data.append(contentsOf: Array("k".utf8)); append(type)
+        data.append(contentsOf: payload)
+        return data
+    }
+
+    @Test func nestedArraysAreRefusedInsteadOfRecursing() {
+        // array of arrays of ... each claiming one element
+        let nested = [UInt8]([9, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0] + [9, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0])
+        #expect(throws: GGUFError.self) { try GGUFReader.parse(file(type: 9, payload: nested)) }
+    }
+
+    @Test func aTensorOffsetBeyondAnyFileIsRefused() {
+        var data = file(type: 4, payload: [1, 0, 0, 0], tensors: 1)
+        func append<T: FixedWidthInteger>(_ value: T) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
+        append(UInt64(1)); data.append(contentsOf: Array("t".utf8)); append(UInt32(0)); append(UInt32(0)); append(UInt64.max)
+        #expect(throws: GGUFError.self) { try GGUFReader.parse(data) }
+    }
+}
+
 @Suite struct InsightTests {
     private func sample(swap: Int64 = 0, pressure: SystemSample.Pressure = .normal) -> SystemSample {
         var sample = SystemSample(memoryUsed: 30 << 30, memoryTotal: 48 << 30, swapUsed: swap, load: 1, diskFree: 200 << 30)
@@ -366,12 +391,28 @@ private let hybrid = GGUFBuilder(
         #expect(plist["RunAtLoad"] == nil)
     }
 
-    @Test func `install unloads, copies as root and loads`() {
+    @Test func `install carries the plist inside the command and stops at the first failure`() throws {
         let daemon = LaunchDaemon.gpuLimit(megabytes: 43008)
-        let command = daemon.installCommand(from: URL(filePath: "/tmp/x y.plist"))
-        #expect(command == "/bin/launchctl bootout system/\(LaunchDaemon.gpuLimitLabel) 2>/dev/null; "
-            + "/usr/bin/install -o root -g wheel -m 644 '/tmp/x y.plist' '/Library/LaunchDaemons/\(LaunchDaemon.gpuLimitLabel).plist'; "
-            + "/bin/launchctl bootstrap system '/Library/LaunchDaemons/\(LaunchDaemon.gpuLimitLabel).plist'")
+        let command = try daemon.installCommand()
+        let target = "'/Library/LaunchDaemons/\(LaunchDaemon.gpuLimitLabel).plist'"
+        #expect(command.hasPrefix("/bin/launchctl bootout system/\(LaunchDaemon.gpuLimitLabel) 2>/dev/null; umask 022 && /bin/echo '"))
+        #expect(command.contains(try daemon.plist().base64EncodedString()))
+        #expect(command.hasSuffix("| /usr/bin/base64 -D -o \(target) && /usr/sbin/chown root:wheel \(target) && /bin/chmod 644 \(target) && /bin/launchctl bootstrap system \(target)"))
+        #expect(!command.contains("/tmp") && !command.contains("/var/folders"))
+        #expect(try ServerSetup.command(gpuLimit: 43008).hasSuffix("; } && \(ServerSetup.powerCommand)"))
+    }
+
+    @Test func `the last key cannot be removed`() {
+        #expect(throws: AppError.self) { try KeyStore.save([]) }
+    }
+
+    @Test func `switching drafting off keeps text reuse, and switching it on adds to it`() {
+        var document = IniDocument(text: "[m]\nspec-type = draft-mtp,ngram-mod\nspec-draft-n-max = 2\n")
+        document.setDraftTokens(nil, in: "m")
+        #expect(document.value("spec-type", in: "m") == "ngram-mod")
+        #expect(document.value("spec-draft-n-max", in: "m") == nil)
+        document.setDraftTokens(3, in: "m")
+        #expect(document.value("spec-type", in: "m") == "draft-mtp,ngram-mod")
     }
 
     @Test func `AppleScript strings escape quotes and backslashes`() {

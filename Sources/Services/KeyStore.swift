@@ -15,7 +15,11 @@ nonisolated enum KeyStore {
         return APIKey.parse(try String(contentsOf: Paths.keys, encoding: .utf8))
     }
 
+    /// llama-server with an empty key file accepts every request, so the last key cannot be removed.
     static func save(_ keys: [APIKey]) throws {
+        guard !keys.isEmpty else {
+            throw AppError.server("Der letzte Schlüssel bleibt: Ohne Schlüssel nimmt der Server jede Anfrage an.")
+        }
         try writePrivately(Data(APIKey.render(keys).utf8), to: Paths.keys)
     }
 

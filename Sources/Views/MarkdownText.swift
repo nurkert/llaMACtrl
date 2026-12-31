@@ -8,6 +8,8 @@ import SwiftUI
 struct MarkdownText: View {
     let source: String
 
+    @State private var pendingLink: URL?
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             ForEach(Array(MarkdownBlock.parse(source).enumerated()), id: \.offset) { _, block in
@@ -37,11 +39,31 @@ struct MarkdownText: View {
         .lineSpacing(3)
         .textSelection(.enabled)
         .frame(maxWidth: .infinity, alignment: .leading)
+        // The model wrote these links. A click shows where one really leads and asks first.
+        .environment(\.openURL, OpenURLAction { url in
+            pendingLink = url
+            return .handled
+        })
+        .confirmationDialog("Diesen Link öffnen?", isPresented: Binding(get: { pendingLink != nil }, set: { if !$0 { pendingLink = nil } }),
+                            presenting: pendingLink) { url in
+            Button("Im Browser öffnen") { NSWorkspace.shared.open(url) }
+            Button("Abbrechen", role: .cancel) {}
+        } message: { url in
+            Text(url.absoluteString)
+        }
     }
 
+    /// Links survive only when they lead to a web page; anything else (files, network shares,
+    /// other apps' schemes) becomes plain text.
     static func inline(_ text: String) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+        var result = (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+        for run in result.runs {
+            if let link = run.link, !["http", "https"].contains(link.scheme?.lowercased() ?? "") {
+                result[run.range].link = nil
+            }
+        }
+        return result
     }
 }
 

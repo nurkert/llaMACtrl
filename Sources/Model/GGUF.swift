@@ -117,16 +117,18 @@ nonisolated enum GGUFReader {
         }
         info.architecture = strings["general.architecture"]
         info.reasoningLevels = reasoningLevels(inTemplate: strings["tokenizer.chat_template"] ?? "")
-        if let value = info.integers["general.alignment"], value > 0 { alignment = value }
+        // A file from a stranger may claim anything; values outside what a real file has are ignored or refused.
+        if let value = info.integers["general.alignment"], value > 0, value <= 1 << 20 { alignment = value }
 
         var offsets: [(name: String, offset: Int64)] = []
-        offsets.reserveCapacity(tensorCount)
+        offsets.reserveCapacity(min(tensorCount, 100_000))
         for _ in 0..<tensorCount {
             let name = try cursor.string()
             let dimensions = Int(try cursor.integer(UInt32.self))
             try cursor.skip(dimensions * 8)
             _ = try cursor.integer(UInt32.self)  // ggml type; the size follows from the offsets
-            offsets.append((name, Int64(try cursor.integer(UInt64.self))))
+            guard let offset = Int64(exactly: try cursor.integer(UInt64.self)) else { throw GGUFError.truncated }
+            offsets.append((name, offset))
         }
 
         // Tensors lie back to back after the aligned header, so each one ends where the next begins.
@@ -201,6 +203,8 @@ nonisolated enum GGUFReader {
             case 9:
                 let elementType = try integer(UInt32.self)
                 let length = try count()
+                // No real file nests arrays; a crafted one could nest them until the stack is gone.
+                guard elementType != 9 else { throw GGUFError.truncated }
                 var largest: Int?
                 for _ in 0..<length {
                     if case .integer(let value) = try value(type: elementType) { largest = max(largest ?? value, value) }

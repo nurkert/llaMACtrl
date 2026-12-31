@@ -13,6 +13,13 @@ nonisolated enum Paths {
     }
 
     static var root: URL { home.appending(path: "llm-local") }
+
+    /// Creates the folder on a fresh Mac and closes it to the other accounts on this one:
+    /// presets, scripts and whatever a front end stores there are nobody else's business.
+    static func prepareRoot() {
+        try? FileManager.default.createDirectory(at: models, withIntermediateDirectories: true)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path)
+    }
     static var models: URL { root.appending(path: "models") }
     static var presets: URL { root.appending(path: "router.ini") }
     static var keys: URL { root.appending(path: ".router-key") }

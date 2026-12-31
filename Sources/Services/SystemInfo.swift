@@ -173,11 +173,4 @@ nonisolated enum Admin {
     static func appleScriptString(_ text: String) -> String {
         "\"" + text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
     }
-
-    /// Writes a daemon's plist where the admin command can pick it up.
-    static func stage(_ daemon: LaunchDaemon) throws -> URL {
-        let url = FileManager.default.temporaryDirectory.appending(path: "\(daemon.label)-\(UUID().uuidString).plist")
-        try daemon.plist().write(to: url)
-        return url
-    }
 }
