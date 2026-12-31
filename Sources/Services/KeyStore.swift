@@ -22,8 +22,15 @@ nonisolated enum KeyStore {
     static var piKey: String? {
         guard let data = try? Data(contentsOf: Paths.piAuth),
               let auth = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let provider = auth["llama.cpp"] as? [String: Any] else { return nil }
+              let provider = auth["llama.cpp"] as? [String: Any] else { return keyPiReadsByName }
         return provider["key"] as? String
+    }
+
+    /// pi-sync-models lets pi read the key named "Pi" from the key file on every request.
+    private static var keyPiReadsByName: String? {
+        guard let models = try? String(contentsOf: Paths.piModels, encoding: .utf8),
+              models.contains(Paths.keys.lastPathComponent) else { return nil }
+        return (try? load())?.first { $0.name == "Pi" }?.value
     }
 
     static func updatePiKey(to key: String) throws {

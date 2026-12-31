@@ -40,18 +40,25 @@ nonisolated struct ModelSettings: Equatable, Sendable {
     var idleSeconds: Int?
     /// Reads the n-gram table from the SSD row by row instead of keeping it in memory.
     var tableOnDisk: Bool
+    /// The thinking level requests get when they name none; nil leaves the model's own default.
+    var reasoningEffort: String?
+    /// Proposes text that already stands in the context, on top of the draft head or on its own.
+    var reusesText: Bool
 
+    static let textReuseType = "ngram-mod"
     static let contextChoices = [8192, 16384, 32768, 65536, 131_072, 262_144, 524_288, 1_048_576]
     static let idleChoices: [Int?] = [nil, 600, 1800, 3600]
 
     init(contextPerSlot: Int = 32768, slots: Int = 1, draftTokens: Int? = nil, cache: CacheType = .f16,
-         idleSeconds: Int? = nil, tableOnDisk: Bool = false) {
+         idleSeconds: Int? = nil, tableOnDisk: Bool = false, reasoningEffort: String? = nil, reusesText: Bool = false) {
         self.contextPerSlot = contextPerSlot
         self.slots = slots
         self.draftTokens = draftTokens
         self.cache = cache
         self.idleSeconds = idleSeconds
         self.tableOnDisk = tableOnDisk
+        self.reasoningEffort = reasoningEffort
+        self.reusesText = reusesText
     }
 
     init(document: IniDocument, section: String) {
@@ -60,12 +67,19 @@ nonisolated struct ModelSettings: Equatable, Sendable {
         self.init(
             contextPerSlot: total / slots,
             slots: slots,
-            draftTokens: document.value("spec-type", in: section) == nil
-                ? nil : document.value("spec-draft-n-max", in: section).flatMap(Int.init),
+            draftTokens: Self.speculationTypes(in: document, section: section).contains { $0.hasPrefix("draft-") }
+                ? document.value("spec-draft-n-max", in: section).flatMap(Int.init) : nil,
             cache: document.value("cache-type-k", in: section).flatMap(CacheType.init) ?? .f16,
             idleSeconds: document.value("sleep-idle-seconds", in: section).flatMap(Int.init),
-            tableOnDisk: document.value("override-tensor", in: section)?.contains(GGUFInfo.tableTensor) == true
+            tableOnDisk: document.value("override-tensor", in: section)?.contains(GGUFInfo.tableTensor) == true,
+            reasoningEffort: document.value("reasoning-effort", in: section),
+            reusesText: Self.speculationTypes(in: document, section: section).contains(Self.textReuseType)
         )
+    }
+
+    /// The entries of spec-type, which llama.cpp takes as a comma-separated list.
+    static func speculationTypes(in document: IniDocument, section: String) -> [String] {
+        (document.value("spec-type", in: section) ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
     }
 
     var totalContext: Int { contextPerSlot * slots }
@@ -74,6 +88,18 @@ nonisolated struct ModelSettings: Equatable, Sendable {
         document.set("ctx-size", to: String(totalContext), in: section)
         document.set("parallel", to: String(slots), in: section)
         document.setDraftTokens(draftTokens, in: section)
+        var types = Self.speculationTypes(in: document, section: section).filter { $0 != Self.textReuseType }
+        if reusesText { types.append(Self.textReuseType) }
+        if types.isEmpty {
+            document.remove("spec-type", in: section)
+        } else {
+            document.set("spec-type", to: types.joined(separator: ","), in: section)
+        }
+        if let reasoningEffort {
+            document.set("reasoning-effort", to: reasoningEffort, in: section)
+        } else {
+            document.remove("reasoning-effort", in: section)
+        }
         if cache == .f16 {
             document.remove("cache-type-k", in: section)
             document.remove("cache-type-v", in: section)

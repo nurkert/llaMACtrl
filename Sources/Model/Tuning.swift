@@ -20,7 +20,7 @@ nonisolated struct Tuning: Equatable, Sendable {
     }
 
     init(document: IniDocument, section: String) {
-        draftTokens = document.value("spec-type", in: section) == nil
+        draftTokens = !ModelSettings.speculationTypes(in: document, section: section).contains { $0.hasPrefix("draft-") }
             ? nil : document.value("spec-draft-n-max", in: section).flatMap(Int.init)
         threads = document.value("threads", in: section).flatMap(Int.init)
         microBatch = document.value("ubatch-size", in: section).flatMap(Int.init)
@@ -73,9 +73,10 @@ nonisolated extension IniDocument {
             for key in ["spec-type", "spec-draft-n-max", "spec-draft-p-min"] { remove(key, in: section) }
             return
         }
-        // A model with its own draft file (DFlash and the like) keeps its type; only the count changes.
-        if value("spec-draft-model", in: section) == nil || value("spec-type", in: section) == nil {
-            set("spec-type", to: "draft-mtp", in: section)
+        // An existing draft type stays; a new one follows the draft file, and without a file it is the built-in head.
+        if !ModelSettings.speculationTypes(in: self, section: section).contains(where: { $0.hasPrefix("draft-") }) {
+            let file = value("spec-draft-model", in: section)?.lowercased() ?? ""
+            set("spec-type", to: file.contains("dflash") ? "draft-dflash" : "draft-mtp", in: section)
         }
         set("spec-draft-n-max", to: String(count), in: section)
         if value("spec-draft-p-min", in: section) == nil { set("spec-draft-p-min", to: "0.6", in: section) }

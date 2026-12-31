@@ -133,6 +133,8 @@ private struct ModelRow: View {
                     Chip(text: ModelSettings.contextLabel(item.contextSize))
                     if item.settings.slots > 1 { Chip(text: "\(item.settings.slots) parallel", symbol: "square.stack") }
                     if let draft = item.draftTokens { Chip(text: "Entwurf ×\(draft)", symbol: "hare") }
+                    if item.settings.reusesText { Chip(text: "N-Gram", symbol: "repeat") }
+                    if let effort = item.settings.reasoningEffort { Chip(text: "Denken: \(effort)", symbol: "brain") }
                     if item.settings.tableOnDisk { Chip(text: "Tabelle auf SSD", symbol: "internaldrive") }
                     if item.hasVision { Chip(text: "Bilder", symbol: "photo") }
                 }
@@ -238,6 +240,15 @@ private struct ModelSettingsSheet: View {
                         Text("Aus").tag(0)
                         ForEach(1...8, id: \.self) { Text("×\($0)").tag($0) }
                     }
+                    Toggle("Vorhandenen Text wiederverwenden (N-Gram)", isOn: $settings.reusesText)
+                    if let levels = info?.reasoningLevels, !levels.isEmpty || settings.reasoningEffort != nil {
+                        Picker("Denkstufe ohne Angabe", selection: $settings.reasoningEffort) {
+                            Text("Vorgabe des Modells").tag(String?.none)
+                            ForEach(Set(levels + [settings.reasoningEffort].compactMap(\.self)).sorted {
+                                (GGUFReader.reasoningOrder.firstIndex(of: $0) ?? 9) < (GGUFReader.reasoningOrder.firstIndex(of: $1) ?? 9)
+                            }, id: \.self) { Text($0).tag(String?.some($0)) }
+                        }
+                    }
                     Picker("KV-Cache", selection: $settings.cache) {
                         ForEach(CacheType.allCases) { Text($0.label).tag($0) }
                     }
@@ -254,7 +265,7 @@ private struct ModelSettingsSheet: View {
                 } header: {
                     Text("Tempo und Speicher")
                 } footer: {
-                    Text("MTP lässt das Modell mehrere Token auf einmal vorschlagen, „Tempo optimieren“ findet den besten Wert. Die N-Gram-Tabelle wird nur zeilenweise gebraucht und kann auf der SSD bleiben. Für einen Server bleibt das Modell am besten immer geladen.")
+                    Text("MTP lässt das Modell mehrere Token auf einmal vorschlagen, „Tempo optimieren“ findet den besten Wert. N-Gram schlägt Text vor, der schon im Gespräch steht, und hilft beim Bearbeiten von Code. Die Denkstufe gilt für Anfragen, die keine eigene nennen. Die N-Gram-Tabelle wird nur zeilenweise gebraucht und kann auf der SSD bleiben. Für einen Server bleibt das Modell am besten immer geladen.")
                 }
 
                 Section("Speicher") {

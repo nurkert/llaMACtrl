@@ -21,6 +21,8 @@ nonisolated struct SystemInfo: Equatable, Sendable {
     /// The server runs from a LaunchAgent; the app watches it exactly like the system service.
     var loginServiceInstalled = false
     var serverVersion: String?
+    /// The login services around the server, in the order they are shown.
+    var agents: [LoginAgent] = []
 
     var recommendedGPULimit: Int { ServerSetup.recommendedGPULimit(totalMemory: totalMemory) }
 
@@ -43,7 +45,8 @@ nonisolated struct SystemInfo: Equatable, Sendable {
             gpuLimitAtBoot: LaunchDaemon.gpuLimit(megabytes: 0).isInstalled,
             serviceInstalled: LaunchDaemon.server().isInstalled,
             loginServiceInstalled: FileManager.default.fileExists(atPath: Paths.loginService.path),
-            serverVersion: serverVersion()
+            serverVersion: serverVersion(),
+            agents: LoginAgent.read()
         )
     }
 
@@ -81,6 +84,52 @@ nonisolated struct SystemInfo: Equatable, Sendable {
               let output = Process.output(of: binary.path, ["--version"]),
               let match = output.firstMatch(of: /build (\d+)/) else { return nil }
         return "Build \(match.1)"
+    }
+}
+
+/// One of the LaunchAgents that make up the server setup, as launchd reports it.
+nonisolated struct LoginAgent: Equatable, Sendable, Identifiable {
+    enum State: Equatable, Sendable {
+        case running, waiting, failed(Int)
+    }
+
+    var id: String
+    var title: String
+    var detail: String
+    var symbol: String
+    var state: State
+
+    static let prefix = "com.github.nurkert.llama-control."
+    private static let known: [(id: String, title: String, detail: String, symbol: String)] = [
+        ("server-agent", "Server", "API auf 127.0.0.1:8080", "server.rack"),
+        ("forward", "WireGuard-Weiterleitung", "Reicht die API an die Tunnel-Adresse weiter", "arrow.left.arrow.right"),
+        ("open-webui", "Open WebUI", "Chat im Heimnetz auf Port 3000", "bubble.left.and.bubble.right"),
+        ("pi-sync", "Pi-Abgleich", "Trägt geänderte Modelle in Pi ein", "arrow.triangle.2.circlepath"),
+        ("wg-watchdog", "WireGuard-Wächter", "Startet den Tunnel neu, wenn er hängt", "eye"),
+    ]
+
+    /// Agents whose plist exists, with the state from `launchctl list`.
+    static func read() -> [LoginAgent] {
+        let states = parse(Process.output(of: "/bin/launchctl", ["list"]) ?? "")
+        return known.compactMap { agent in
+            let label = prefix + agent.id
+            guard FileManager.default.fileExists(atPath: Paths.loginAgents.appending(path: "\(label).plist").path) else { return nil }
+            return LoginAgent(id: agent.id, title: agent.title, detail: agent.detail, symbol: agent.symbol,
+                              state: states[label] ?? .failed(0))
+        }
+    }
+
+    /// Lines are "PID<tab>last exit<tab>label"; a job that is not running has "-" as its PID.
+    static func parse(_ output: String) -> [String: State] {
+        var result: [String: State] = [:]
+        for line in output.components(separatedBy: .newlines) {
+            let fields = line.split(separator: "\t")
+            guard fields.count == 3, fields[2].hasPrefix(prefix) else { continue }
+            let exit = Int(fields[1]) ?? 0
+            // A job stopped by a signal (negative exit) that is not running again counts as waiting, not as failed.
+            result[String(fields[2])] = fields[0] != "-" ? .running : exit > 0 ? .failed(exit) : .waiting
+        }
+        return result
     }
 }
 

@@ -168,6 +168,60 @@ private let hybrid = GGUFBuilder(
     }
 }
 
+@Suite struct SpeculationTests {
+    @Test func textReuseIsAddedToTheDraftTypeAndRemovedAgain() {
+        var document = IniDocument(text: "[m]\nspec-type = draft-dflash,ngram-mod\nspec-draft-model = /dflash.gguf\nspec-draft-n-max = 7\n")
+        var settings = ModelSettings(document: document, section: "m")
+        #expect(settings.draftTokens == 7)
+        #expect(settings.reusesText)
+        settings.reusesText = false
+        settings.apply(to: &document, section: "m")
+        #expect(document.value("spec-type", in: "m") == "draft-dflash")
+        settings.reusesText = true
+        settings.apply(to: &document, section: "m")
+        #expect(document.value("spec-type", in: "m") == "draft-dflash,ngram-mod")
+    }
+
+    @Test func textReuseWorksWithoutADraftAndTheDraftComesBackWithItsType() {
+        var document = IniDocument(text: "[m]\nspec-draft-model = /dflash.gguf\n")
+        var settings = ModelSettings(reusesText: true)
+        settings.apply(to: &document, section: "m")
+        #expect(document.value("spec-type", in: "m") == "ngram-mod")
+        #expect(ModelSettings(document: document, section: "m").draftTokens == nil)
+        settings.draftTokens = 4
+        settings.apply(to: &document, section: "m")
+        #expect(document.value("spec-type", in: "m") == "draft-dflash,ngram-mod")
+    }
+
+    @Test func theThinkingLevelIsWrittenAndClearedAgain() {
+        var document = IniDocument(text: "[m]\n")
+        var settings = ModelSettings(reasoningEffort: "medium")
+        settings.apply(to: &document, section: "m")
+        #expect(document.value("reasoning-effort", in: "m") == "medium")
+        #expect(ModelSettings(document: document, section: "m").reasoningEffort == "medium")
+        settings.reasoningEffort = nil
+        settings.apply(to: &document, section: "m")
+        #expect(document.value("reasoning-effort", in: "m") == nil)
+    }
+
+    @Test func thinkingLevelsComeFromTheTemplate() {
+        let glimmer = "{%- set reasoning_effort_map = {'low': 8, 'medium': 32, 'high': 256, 'xhigh': 512} -%}"
+        let qwen = "{%- if reasoning_effort not in ('xhigh', 'high', 'low', 'off') -%}"
+        #expect(GGUFReader.reasoningLevels(inTemplate: glimmer) == ["low", "medium", "high", "xhigh"])
+        #expect(GGUFReader.reasoningLevels(inTemplate: qwen) == ["low", "high", "xhigh"])
+        #expect(GGUFReader.reasoningLevels(inTemplate: "{{ 'low' }}").isEmpty)
+    }
+
+    @Test func launchdLinesBecomeAgentStates() {
+        let states = LoginAgent.parse("PID\tStatus\tLabel\n39329\t0\tcom.github.nurkert.llama-control.server-agent\n-\t0\tcom.github.nurkert.llama-control.pi-sync\n-\t78\tcom.github.nurkert.llama-control.forward\n-\t-15\tcom.github.nurkert.llama-control.open-webui\n501\t0\tcom.apple.Finder\n")
+        #expect(states.count == 4)
+        #expect(states["com.github.nurkert.llama-control.server-agent"] == .running)
+        #expect(states["com.github.nurkert.llama-control.pi-sync"] == .waiting)
+        #expect(states["com.github.nurkert.llama-control.forward"] == .failed(78))
+        #expect(states["com.github.nurkert.llama-control.open-webui"] == .waiting)
+    }
+}
+
 @Suite struct MemoryEstimateTests {
     @Test func `the table on disk leaves the GPU`() throws {
         let info = try GGUFReader.parse(hybrid.data())

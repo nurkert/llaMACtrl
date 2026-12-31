@@ -15,6 +15,8 @@ nonisolated struct GGUFInfo: Equatable, Sendable {
     var integers: [String: Int] = [:]
     /// Bytes on disk by tensor name, over all shards.
     var tensors: [String: Int64] = [:]
+    /// Thinking levels the chat template accepts, weakest first; empty when it has no such setting.
+    var reasoningLevels: [String] = []
 
     var totalBytes: Int64 { tensors.values.reduce(0, +) }
 
@@ -114,6 +116,7 @@ nonisolated enum GGUFReader {
             }
         }
         info.architecture = strings["general.architecture"]
+        info.reasoningLevels = reasoningLevels(inTemplate: strings["tokenizer.chat_template"] ?? "")
         if let value = info.integers["general.alignment"], value > 0 { alignment = value }
 
         var offsets: [(name: String, offset: Int64)] = []
@@ -134,6 +137,14 @@ nonisolated enum GGUFReader {
             info.tensors[tensor.name, default: 0] += max(end - tensor.offset, 0)
         }
         return info
+    }
+
+    static let reasoningOrder = ["low", "medium", "high", "xhigh"]
+
+    /// Templates list the levels they accept as quoted names, so the names found are the levels offered.
+    static func reasoningLevels(inTemplate template: String) -> [String] {
+        guard template.contains("reasoning_effort") else { return [] }
+        return reasoningOrder.filter { template.contains("'\($0)'") || template.contains("\"\($0)\"") }
     }
 
     private enum Value {

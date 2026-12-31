@@ -13,6 +13,7 @@ struct OperationView: View {
         Form {
             ServiceSection()
             if let system = model.system {
+                if !system.agents.isEmpty { AgentsSection(agents: system.agents) }
                 SystemSection(system: system, gpuLimit: $gpuLimit)
                 EngineSection(system: system)
             } else {
@@ -88,6 +89,47 @@ private struct ServiceSection: View {
             Text("Server-Dienst")
         } footer: {
             Text("Als Dienst übernimmt macOS den Server: Er kommt nach einem Absturz von selbst zurück. Einrichten und Entfernen fragen einmal nach dem Admin-Passwort, Starten und Stoppen nicht.")
+        }
+    }
+}
+
+private struct AgentsSection: View {
+    let agents: [LoginAgent]
+
+    var body: some View {
+        Section {
+            ForEach(agents) { agent in
+                HStack(spacing: 12) {
+                    IconTile(symbol: agent.symbol, tint: Self.tint(agent.state), size: 28)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(agent.title)
+                        Text(agent.detail).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 12)
+                    Text(Self.label(agent.state)).foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .combine)
+            }
+        } header: {
+            Text("Dienste")
+        } footer: {
+            Text("Diese Dienste starten nach der Anmeldung von selbst. „Bereit“ heißt: Der Dienst läuft nur bei Bedarf oder nach Zeitplan und ist zuletzt ohne Fehler geendet.")
+        }
+    }
+
+    private static func tint(_ state: LoginAgent.State) -> Color {
+        switch state {
+        case .running: .green
+        case .waiting: .blue
+        case .failed: .red
+        }
+    }
+
+    private static func label(_ state: LoginAgent.State) -> String {
+        switch state {
+        case .running: "Läuft"
+        case .waiting: "Bereit"
+        case .failed(let code): code == 0 ? "Nicht geladen" : "Fehler \(code)"
         }
     }
 }

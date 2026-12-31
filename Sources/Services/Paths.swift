@@ -25,6 +25,8 @@ nonisolated enum Paths {
     static var loginService: URL {
         home.appending(path: "Library/LaunchAgents/com.github.nurkert.llama-control.server-agent.plist")
     }
+    static var piModels: URL { home.appending(path: ".pi/agent/models.json") }
+    static var loginAgents: URL { home.appending(path: "Library/LaunchAgents") }
     static var piAuth: URL { home.appending(path: ".pi/agent/auth.json") }
 
     // GUI apps do not inherit the shell PATH.
