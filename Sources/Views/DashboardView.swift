@@ -226,7 +226,7 @@ private struct MemoryCard: View {
                 .clipShape(.rect(cornerRadius: 5, style: .continuous))
             }
             .frame(height: 16)
-            .animation(.smooth, value: sample.modelMemory)
+            .animation(.smooth(duration: 1.5), value: sample)
             .accessibilityHidden(true)
             FlowLayout(spacing: 14) {
                 ForEach(parts, id: \.name) { part in
@@ -294,7 +294,7 @@ private struct GaugeCard: View {
                 Gauge(value: fraction ?? 0) { EmptyView() }
                     .gaugeStyle(.accessoryCircularCapacity)
                     .tint(tint)
-                    .animation(.smooth, value: fraction)
+                    .animation(.smooth(duration: 1.2), value: fraction)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(value)
@@ -402,9 +402,16 @@ private struct MetricCard: View {
             Chart(series) { point in
                 AreaMark(x: .value("Zeit", point.id), y: .value(title, point.value))
                     .foregroundStyle(tint.opacity(0.18).gradient)
+                    .interpolationMethod(.monotone)
                 LineMark(x: .value("Zeit", point.id), y: .value(title, point.value))
                     .foregroundStyle(tint)
+                    .interpolationMethod(.monotone)
+                    .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
             }
+            // A window of fixed width that moves with the newest sample: the curve glides to the left
+            // instead of being redrawn, and each step takes as long as the wait for the next sample.
+            .chartXScale(domain: ((series.last?.id ?? 0) - Dashboard.capacity)...(series.last?.id ?? 0))
+            .animation(.linear(duration: Dashboard.interval), value: series)
             .chartXAxis(.hidden)
             .chartYAxis { AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) }
             .chartYScale(domain: 0...(ceiling ?? max(series.map(\.value).max() ?? 0, 10) * 1.15))
@@ -440,6 +447,7 @@ private struct RequestsCard: View {
                         Text("Platz \(slot.id + 1)").frame(width: 60, alignment: .leading)
                         ProgressView(value: Double(min(slot.promptTokens + slot.decoded, slot.context)),
                                      total: Double(max(slot.context, 1)))
+                            .animation(.linear(duration: Dashboard.interval), value: slot)
                         Text(slot.isReading ? "liest \(DashboardView.tokens(Double(slot.promptProcessed))) von \(DashboardView.tokens(Double(slot.promptToRead)))"
                              : slot.isProcessing ? "schreibt, \(slot.decoded) Tokens" : "frei")
                             .font(.caption).monospacedDigit().foregroundStyle(.secondary).frame(width: 150, alignment: .leading)

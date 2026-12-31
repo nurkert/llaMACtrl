@@ -22,10 +22,11 @@ final class Dashboard {
     private(set) var slots: [SlotState] = []
     private(set) var loadedModel: String?
 
-    static let interval = 2.0
-    static let capacity = 150  // five minutes
+    static let interval = 1.0
+    static let capacity = 300  // five minutes
 
-    private var tick = 0
+    /// Counts the samples; the charts use it as their time axis.
+    private(set) var tick = 0
     private var lastSlots: [SlotState] = []
     private var lastTime: Date?
     private var lastSwapOuts: UInt64?
@@ -47,12 +48,15 @@ final class Dashboard {
 
     private func sample(app: AppModel) async {
         tick += 1
-        let sample = await SystemSample.read()
-        if let lastSwapOuts, sample.swapOuts > lastSwapOuts { swapTicks = 30 } else { swapTicks = max(swapTicks - 1, 0) }
-        lastSwapOuts = sample.swapOuts
-        system = sample
-        append(Double(sample.gpuPercent ?? 0), to: &gpu)
-        append(Double(sample.memoryUsed) / 1_073_741_824, to: &memory)
+        // Reading the Mac starts two programs, so it happens every other second; the server is asked every second.
+        if tick % 2 == 1 || system == nil {
+            let sample = await SystemSample.read()
+            if let lastSwapOuts, sample.swapOuts > lastSwapOuts { swapTicks = 30 } else { swapTicks = max(swapTicks - 1, 0) }
+            lastSwapOuts = sample.swapOuts
+            system = sample
+        }
+        append(Double(system?.gpuPercent ?? 0), to: &gpu)
+        append(Double(system?.memoryUsed ?? 0) / 1_073_741_824, to: &memory)
 
         let model = app.loadedModel?.id
         if model != loadedModel { lastSlots = [] }
@@ -89,7 +93,7 @@ final class Dashboard {
     /// The server reports progress in batches, so single readings jump between zero and double;
     /// the mean with the two readings before is what the eye should see. A full stop stays a stop.
     private func smoothed(_ value: Double, after series: [Point]) -> Double {
-        let recent = series.suffix(2).map(\.value)
+        let recent = series.suffix(3).map(\.value)
         guard value > 0 || recent.contains(where: { $0 > 0 }) else { return 0 }
         guard value > 0 || recent.last ?? 0 > 0 else { return 0 }
         return (recent.reduce(0, +) + value) / Double(recent.count + 1)
