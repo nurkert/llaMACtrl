@@ -86,7 +86,10 @@ final class AppModel {
     var chatClient: ChatClient { ChatClient(baseURL: baseURL, apiKey: keys.first?.value) }
     var isLocalOnly: Bool { host == "127.0.0.1" || host == "localhost" }
 
-    var primaryModel: LocalModel? { models.first }
+    /// The model the overview is about: the one in memory or on its way there, else the first.
+    var primaryModel: LocalModel? {
+        models.first { server.statuses[$0.id] == .loaded || server.statuses[$0.id] == .loading } ?? models.first
+    }
     /// The model a new chat talks to: the one in memory, so the first answer does not wait for a load.
     var loadedModel: LocalModel? { models.first { server.statuses[$0.id] == .loaded } }
     var primaryStatus: ModelStatus? { primaryModel.flatMap { server.statuses[$0.id] } }
@@ -108,13 +111,7 @@ final class AppModel {
         }
     }
 
-    var environmentSnippet: String {
-        """
-        export OPENAI_BASE_URL=\(apiBaseURL)
-        export OPENAI_API_KEY=\(keys.first?.value ?? "")
-        export OPENAI_MODEL=\(primaryModel?.id ?? "")
-        """
-    }
+    var environmentSnippet: String { ConnectionSnippet.environment.text(base: apiBaseURL, key: keys.first?.value ?? "", model: primaryModel?.id ?? "") }
 
     var usesService: Bool { server.usesService }
 

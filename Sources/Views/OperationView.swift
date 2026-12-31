@@ -96,18 +96,9 @@ private struct ServiceSection: View {
 
 /// One switch: should a model always be in memory?
 private struct WarmSection: View {
-    @State private var keepsWarm = !FileManager.default.fileExists(atPath: Paths.warmOff.path)
-
     var body: some View {
         Section {
-            Toggle("Modell immer geladen halten", isOn: $keepsWarm)
-                .onChange(of: keepsWarm) { _, isOn in
-                    if isOn {
-                        try? FileManager.default.removeItem(at: Paths.warmOff)
-                    } else {
-                        FileManager.default.createFile(atPath: Paths.warmOff.path, contents: nil)
-                    }
-                }
+            KeepWarmToggle()
         } header: {
             Text("Warmhalten")
         } footer: {

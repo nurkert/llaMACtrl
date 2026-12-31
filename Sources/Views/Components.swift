@@ -85,6 +85,22 @@ struct Chip: View {
     }
 }
 
+/// Whether a model always stays in memory; the keep-warm service reads the same flag file.
+struct KeepWarmToggle: View {
+    @State private var keepsWarm = !FileManager.default.fileExists(atPath: Paths.warmOff.path)
+
+    var body: some View {
+        Toggle("Modell immer geladen halten", isOn: $keepsWarm)
+            .onChange(of: keepsWarm) { _, isOn in
+                if isOn {
+                    try? FileManager.default.removeItem(at: Paths.warmOff)
+                } else {
+                    FileManager.default.createFile(atPath: Paths.warmOff.path, contents: nil)
+                }
+            }
+    }
+}
+
 /// Lays chips out in rows and starts a new row when one is full, so no chip is squeezed.
 struct FlowLayout: Layout {
     var spacing: CGFloat = 5
