@@ -13,6 +13,8 @@ final class Dashboard {
     }
 
     private(set) var speed: [Point] = []
+    /// Prompt tokens read per second.
+    private(set) var reading: [Point] = []
     private(set) var gpu: [Point] = []
     private(set) var memory: [Point] = []
     private(set) var system: SystemSample?
@@ -25,6 +27,7 @@ final class Dashboard {
 
     private var tick = 0
     private var last: (generated: Double, time: Date)?
+    private var lastRead: (generated: Double, time: Date)?
 
     /// Tokens per second over the last interval, all requests together.
     var currentSpeed: Double { speed.last?.value ?? 0 }
@@ -46,18 +49,21 @@ final class Dashboard {
         append(Double(sample.memoryUsed) / 1_073_741_824, to: &memory)
 
         let model = app.loadedModel?.id
-        if model != loadedModel { last = nil }
+        if model != loadedModel { last = nil; lastRead = nil }
         loadedModel = model
         guard let model, app.server.state == .running else {
             metrics = nil
             slots = []
             append(0, to: &speed)
+            append(0, to: &reading)
             return
         }
         slots = (try? await app.client.slots(model: model)) ?? []
         metrics = try? await app.client.metrics(model: model)
         append(Self.rate(from: last, to: metrics?.generatedTokens, at: .now), to: &speed)
         if let generated = metrics?.generatedTokens { last = (generated, .now) }
+        append(Self.rate(from: lastRead, to: metrics?.promptTokens, at: .now), to: &reading)
+        if let read = metrics?.promptTokens { lastRead = (read, .now) }
     }
 
     /// Tokens per second between two readings of a counter; a counter that went back means the model restarted.

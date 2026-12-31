@@ -15,7 +15,15 @@ nonisolated struct ServerMetrics: Equatable, Sendable {
     var generationSeconds = 0.0
     var processing = 0
     var deferred = 0
+    /// Prompt tokens taken from the cache instead of being read again.
+    var cachedTokens = 0.0
+    /// Tokens the draft head proposed, and how many of them the model kept.
+    var draftedTokens = 0.0
+    var acceptedTokens = 0.0
+    /// The longest context a request has filled so far.
+    var largestContext = 0
 
+    var acceptance: Double? { draftedTokens > 0 ? acceptedTokens / draftedTokens : nil }
     var promptSpeed: Double? { promptSeconds > 0 ? promptTokens / promptSeconds : nil }
     var generationSpeed: Double? { generationSeconds > 0 ? generatedTokens / generationSeconds : nil }
 
@@ -33,7 +41,11 @@ nonisolated struct ServerMetrics: Equatable, Sendable {
             promptSeconds: values["prompt_seconds_total"] ?? 0,
             generationSeconds: values["tokens_predicted_seconds_total"] ?? 0,
             processing: Int(values["requests_processing"] ?? 0),
-            deferred: Int(values["requests_deferred"] ?? 0))
+            deferred: Int(values["requests_deferred"] ?? 0),
+            cachedTokens: values["prompt_tokens_cached_total"] ?? 0,
+            draftedTokens: values["spec_decode_num_draft_tokens_total"] ?? 0,
+            acceptedTokens: values["spec_decode_num_accepted_tokens_total"] ?? 0,
+            largestContext: Int(values["n_tokens_max"] ?? 0))
     }
 }
 
@@ -72,6 +84,9 @@ nonisolated struct SystemSample: Equatable, Sendable {
     var swapUsed: Int64
     /// Runnable processes averaged over one minute.
     var load: Double
+    /// Free space on the volume with the models, in bytes.
+    var diskFree: Int64 = 0
+    var thermal: ProcessInfo.ThermalState = .nominal
 
     @concurrent
     static func read() async -> SystemSample {
@@ -80,7 +95,8 @@ nonisolated struct SystemSample: Equatable, Sendable {
         getloadavg(&loads, 3)
         return SystemSample(gpuPercent: graphics.percent, gpuMemory: graphics.memory,
                             memoryUsed: memoryUsed(), memoryTotal: Int64(ProcessInfo.processInfo.physicalMemory),
-                            swapUsed: swapUsed(), load: loads[0])
+                            swapUsed: swapUsed(), load: loads[0], diskFree: diskFree(),
+                            thermal: ProcessInfo.processInfo.thermalState)
     }
 
     /// The driver's performance statistics: `"Device Utilization %"=95` and `"In use system memory"=32341639168`.
@@ -102,6 +118,11 @@ nonisolated struct SystemSample: Equatable, Sendable {
         guard result == KERN_SUCCESS else { return 0 }
         let pages = Int64(statistics.active_count) + Int64(statistics.wire_count) + Int64(statistics.compressor_page_count)
         return pages * Int64(sysconf(_SC_PAGESIZE))
+    }
+
+    private static func diskFree() -> Int64 {
+        let values = try? Paths.root.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        return values?.volumeAvailableCapacityForImportantUsage ?? 0
     }
 
     private static func swapUsed() -> Int64 {

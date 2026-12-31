@@ -10,39 +10,77 @@ struct DashboardView: View {
     @Environment(AppModel.self) private var model
 
     private var board: Dashboard { model.dashboard }
-    private let columns = [GridItem(.adaptive(minimum: 250), spacing: 14)]
+    private let wide = [GridItem(.adaptive(minimum: 230), spacing: 14)]
+    private let narrow = [GridItem(.adaptive(minimum: 190), spacing: 14)]
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                LazyVGrid(columns: columns, spacing: 14) {
-                    MetricCard(title: "Tempo", symbol: "speedometer", tint: .green,
+                StatusCard(board: board)
+                LazyVGrid(columns: wide, spacing: 14) {
+                    MetricCard(title: "Schreiben", symbol: "speedometer", tint: .green,
                                value: Self.number(board.currentSpeed, digits: 1), unit: "Tokens/s",
-                               detail: "Spitze \(Self.number(board.peakSpeed, digits: 1)) in den letzten 5 Minuten",
+                               detail: "Spitze \(Self.number(board.peakSpeed, digits: 1)) · Mittel \(board.metrics?.generationSpeed.map { Self.number($0, digits: 1) } ?? "–")",
                                series: board.speed, ceiling: nil)
+                    MetricCard(title: "Lesen", symbol: "text.viewfinder", tint: .mint,
+                               value: Self.number(board.reading.last?.value ?? 0, digits: 0), unit: "Tokens/s",
+                               detail: "Mittel \(board.metrics?.promptSpeed.map { Self.number($0, digits: 0) } ?? "–") beim Einlesen von Prompts",
+                               series: board.reading, ceiling: nil)
                     MetricCard(title: "GPU", symbol: "cpu", tint: .orange,
-                               value: board.system?.gpuPercent.map(String.init) ?? "–", unit: "%",
+                               value: board.system?.gpuPercent.map(String.init) ?? "–", unit: "% ausgelastet",
                                detail: board.system?.gpuMemory.map { "\(Self.gigabytes($0)) von der GPU belegt" } ?? "Keine Angabe vom Treiber",
                                series: board.gpu, ceiling: 100)
                     MetricCard(title: "Arbeitsspeicher", symbol: "memorychip", tint: .blue,
                                value: board.system.map { Self.number(Double($0.memoryUsed) / 1_073_741_824, digits: 1) } ?? "–",
                                unit: board.system.map { "von \(Self.gigabytes($0.memoryTotal))" } ?? "",
-                               detail: memoryDetail,
+                               detail: board.system.map { $0.swapUsed > 50_000_000 ? "Auslagerung \(Self.gigabytes($0.swapUsed))" : "Keine Auslagerung" } ?? "",
                                series: board.memory,
                                ceiling: board.system.map { Double($0.memoryTotal) / 1_073_741_824 })
                 }
+                LazyVGrid(columns: narrow, spacing: 14) {
+                    GaugeCard(title: "GPU-Speicher", symbol: "square.stack.3d.up", tint: .orange,
+                              fraction: gpuFraction,
+                              value: board.system?.gpuMemory.map(Self.gigabytes) ?? "–",
+                              detail: model.system.map { "Grenze \(Self.gigabytes($0.gpuBudget))" } ?? "Grenze unbekannt")
+                    GaugeCard(title: "Entwurfs-Treffer", symbol: "hare", tint: .green,
+                              fraction: board.metrics?.acceptance,
+                              value: board.metrics?.acceptance.map { "\(Self.number($0 * 100, digits: 0)) %" } ?? "–",
+                              detail: board.metrics.map { "\(Self.tokens($0.acceptedTokens)) von \(Self.tokens($0.draftedTokens)) Vorschlägen übernommen" } ?? "Noch keine Vorschläge")
+                    GaugeCard(title: "Größter Kontext", symbol: "arrow.up.left.and.arrow.down.right", tint: .indigo,
+                              fraction: contextFraction,
+                              value: board.metrics.map { Self.tokens(Double($0.largestContext)) } ?? "–",
+                              detail: board.slots.first.map { "von \(ModelSettings.contextLabel($0.context)) pro Anfrage" } ?? "Kein Modell geladen")
+                    GaugeCard(title: "Cache-Treffer", symbol: "bolt", tint: .teal,
+                              fraction: cacheFraction,
+                              value: cacheFraction.map { "\(Self.number($0 * 100, digits: 0)) %" } ?? "–",
+                              detail: board.metrics.map { "\(Self.tokens($0.cachedTokens)) Prompt-Tokens nicht neu gelesen" } ?? "Noch keine Anfragen")
+                }
                 RequestsCard(board: board, model: model.loadedModel)
                 UsageCard(board: board)
+                SystemCard(sample: board.system, system: model.system)
             }
             .padding(20)
         }
-        .task { await board.run(app: model) }
+        .task {
+            if model.system == nil { await model.refreshSystem() }
+            await board.run(app: model)
+        }
     }
 
-    private var memoryDetail: String {
-        guard let system = board.system else { return "" }
-        let swap = system.swapUsed > 50_000_000 ? "Auslagerung \(Self.gigabytes(system.swapUsed))" : "Keine Auslagerung"
-        return "\(swap) · Last \(Self.number(system.load, digits: 1))"
+    private var gpuFraction: Double? {
+        guard let used = board.system?.gpuMemory, let budget = model.system?.gpuBudget, budget > 0 else { return nil }
+        return min(Double(used) / Double(budget), 1)
+    }
+
+    private var contextFraction: Double? {
+        guard let metrics = board.metrics, let context = board.slots.first?.context, context > 0 else { return nil }
+        return min(Double(metrics.largestContext) / Double(context), 1)
+    }
+
+    // Cached and freshly read tokens together are everything the prompts contained.
+    private var cacheFraction: Double? {
+        guard let metrics = board.metrics, metrics.cachedTokens + metrics.promptTokens > 0 else { return nil }
+        return metrics.cachedTokens / (metrics.cachedTokens + metrics.promptTokens)
     }
 
     static func number(_ value: Double, digits: Int) -> String {
@@ -53,8 +91,141 @@ struct DashboardView: View {
         "\(number(Double(bytes) / 1_073_741_824, digits: 1)) GB"
     }
 
+    /// Whole numbers up to 9999, then 12,3K and 1,2M.
     static func tokens(_ count: Double) -> String {
-        count.formatted(.number.notation(.compactName).precision(.significantDigits(3)))
+        count < 10_000 ? number(count, digits: 0) : count.formatted(.number.notation(.compactName).precision(.significantDigits(3)))
+    }
+}
+
+/// What is loaded and whether it is working, in one line across the top.
+private struct StatusCard: View {
+    @Environment(AppModel.self) private var model
+    let board: Dashboard
+
+    private var busy: Bool { board.slots.contains(where: \.isProcessing) }
+    private var tint: Color {
+        guard model.server.state == .running else { return model.server.state.tint }
+        return model.loadedModel == nil ? .gray : busy ? .green : .blue
+    }
+    private var state: String {
+        guard model.server.state == .running else { return model.statusLine }
+        guard model.loadedModel != nil else { return "Server läuft, kein Modell geladen" }
+        return busy ? "Arbeitet" : "Bereit, wartet auf Anfragen"
+    }
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Image(systemName: "cpu.fill")
+                .font(.system(size: 24, weight: .medium))
+                .foregroundStyle(.white)
+                .symbolEffect(.pulse, isActive: busy)
+                .frame(width: 52, height: 52)
+                .background(tint.gradient, in: .rect(cornerRadius: 14, style: .continuous))
+                .animation(.smooth, value: tint)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(model.loadedModel?.title ?? "Kein Modell geladen").font(.title3.weight(.semibold))
+                Text(state).font(.callout).foregroundStyle(.secondary).contentTransition(.opacity)
+                if let item = model.loadedModel {
+                    FlowLayout(spacing: 5) {
+                        if let quantization = item.quantization { Chip(text: quantization) }
+                        Chip(text: "\(item.settings.slots) × \(ModelSettings.contextLabel(item.settings.contextPerSlot)) Kontext", symbol: "square.stack")
+                        if let draft = item.draftTokens { Chip(text: "Entwurf ×\(draft)", symbol: "hare") }
+                        if item.settings.reusesText { Chip(text: "N-Gram", symbol: "repeat") }
+                        if let effort = item.settings.reasoningEffort { Chip(text: "Denken: \(effort)", symbol: "brain") }
+                        Chip(text: item.hasVision ? "Bilder" : "Keine Bilder", symbol: "photo")
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .trailing, spacing: 5) {
+                Text(model.apiBaseURL).font(.callout.monospaced()).textSelection(.enabled)
+                Text(model.system?.serverVersion.map { "llama.cpp \($0)" } ?? "llama.cpp")
+                    .font(.caption).foregroundStyle(.secondary)
+                Text("\(model.keys.count) Schlüssel · \(model.models.count) Modelle")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 16, style: .continuous))
+    }
+}
+
+/// A share of something with a ring; the ring stays empty while the share is unknown.
+private struct GaugeCard: View {
+    let title: String
+    let symbol: String
+    let tint: Color
+    let fraction: Double?
+    let value: String
+    let detail: String
+
+    var body: some View {
+        Card(title: title, symbol: symbol, tint: tint) {
+            HStack(spacing: 14) {
+                Gauge(value: fraction ?? 0) { EmptyView() }
+                    .gaugeStyle(.accessoryCircularCapacity)
+                    .tint(tint)
+                    .animation(.smooth, value: fraction)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(value)
+                        .font(.system(size: 24, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
+                    Text(detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .accessibilityElement(children: .combine)
+        }
+    }
+}
+
+/// The Mac around the server: heat, load, disk, and the services that belong to the setup.
+private struct SystemCard: View {
+    let sample: SystemSample?
+    let system: SystemInfo?
+
+    var body: some View {
+        Card(title: "System", symbol: "macmini", tint: .gray) {
+            HStack(spacing: 0) {
+                Figure(value: sample.map { Self.thermal($0.thermal) } ?? "–", label: "Temperatur")
+                Divider().frame(height: 30)
+                Figure(value: sample.map { DashboardView.number($0.load, digits: 1) } ?? "–", label: "Last (1 Minute)")
+                Divider().frame(height: 30)
+                Figure(value: sample.map { DashboardView.gigabytes($0.swapUsed) } ?? "–", label: "Auslagerung")
+                Divider().frame(height: 30)
+                Figure(value: sample.map { DashboardView.gigabytes($0.diskFree) } ?? "–", label: "Frei auf der SSD")
+            }
+            if let agents = system?.agents, !agents.isEmpty {
+                FlowLayout(spacing: 6) {
+                    ForEach(agents) { agent in
+                        StatusBadge(text: agent.title, tint: Self.tint(agent.state))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(.quaternary.opacity(0.6), in: .capsule)
+                    }
+                }
+            }
+        }
+    }
+
+    private static func thermal(_ state: ProcessInfo.ThermalState) -> String {
+        switch state {
+        case .nominal: "Normal"
+        case .fair: "Warm"
+        case .serious: "Heiß"
+        case .critical: "Kritisch"
+        @unknown default: "Unbekannt"
+        }
+    }
+
+    private static func tint(_ state: LoginAgent.State) -> Color {
+        switch state {
+        case .running: .green
+        case .waiting: .blue
+        case .failed: .red
+        }
     }
 }
 
@@ -140,6 +311,8 @@ private struct RequestsCard: View {
                         Text("Platz \(slot.id + 1)").frame(width: 60, alignment: .leading)
                         ProgressView(value: Double(min(slot.promptTokens + slot.decoded, slot.context)),
                                      total: Double(max(slot.context, 1)))
+                        Text(slot.isProcessing ? "schreibt, \(slot.decoded) Tokens" : "frei")
+                            .font(.caption).foregroundStyle(.secondary).frame(width: 130, alignment: .leading)
                         Text("\(DashboardView.tokens(Double(slot.promptTokens + slot.decoded))) von \(ModelSettings.contextLabel(slot.context))")
                             .font(.caption).monospacedDigit().foregroundStyle(.secondary)
                             .frame(width: 120, alignment: .trailing)
@@ -162,6 +335,8 @@ private struct UsageCard: View {
             if let metrics = board.metrics {
                 HStack(spacing: 0) {
                     Figure(value: DashboardView.tokens(metrics.promptTokens), label: "Tokens gelesen")
+                    Divider().frame(height: 30)
+                    Figure(value: DashboardView.tokens(metrics.cachedTokens), label: "Aus dem Cache")
                     Divider().frame(height: 30)
                     Figure(value: DashboardView.tokens(metrics.generatedTokens), label: "Tokens geschrieben")
                     Divider().frame(height: 30)

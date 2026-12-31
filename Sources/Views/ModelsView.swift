@@ -123,7 +123,7 @@ private struct ModelRow: View {
             IconTile(symbol: "cpu.fill", tint: item.fileExists ? .indigo : .red, size: 34)
             VStack(alignment: .leading, spacing: 4) {
                 Text(item.title).font(.headline).lineLimit(1)
-                HStack(spacing: 5) {
+                FlowLayout(spacing: 5) {
                     if let quantization = item.quantization { Chip(text: quantization) }
                     if let size = item.fileSize {
                         Chip(text: size.formatted(.byteCount(style: .file)))
@@ -139,10 +139,11 @@ private struct ModelRow: View {
                     if item.hasVision { Chip(text: "Bilder", symbol: "photo") }
                 }
             }
-            Spacer(minLength: 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
             if let status {
                 Label(status.label, systemImage: status.symbol)
                     .font(.callout)
+                    .fixedSize()
                     .foregroundStyle(status.tint)
                     .contentTransition(.symbolEffect(.replace))
                 switch status {
