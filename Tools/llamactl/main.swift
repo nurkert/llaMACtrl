@@ -18,6 +18,10 @@ let usage = """
     llamactl forward <Adresse> <Port>
                                    Verbindungen an der WireGuard-Adresse annehmen und an den
                                    Server auf 127.0.0.1 weiterreichen (läuft, bis es beendet wird)
+    llamactl watch                 der Wachdienst: Journal, Warmhalten, Kontexte, Warnungen und
+                                   Statusseite (läuft, bis es beendet wird)
+    llamactl journal [Anzahl]      die letzten Ereignisse anzeigen
+    llamactl check                 die Presets gegen die installierte llama.cpp prüfen
     """
 
 /// llama-server reads the key file only at start; launchd starts the stopped router again.
@@ -27,6 +31,7 @@ func restartRouter() {
         print("Der Server läuft gerade nicht; die Änderung gilt ab dem nächsten Start.")
         return
     }
+    Journal.request(.restart, by: "llamactl")
     kill(pid, SIGTERM)
     print("Server neu gestartet, damit die Änderung gilt. Das Modell lädt bei der nächsten Anfrage.")
 }
@@ -89,6 +94,21 @@ do {
     case ("forward", let address?):
         guard let port = arguments.dropFirst(2).first.flatMap(Int.init) else { fail("Port fehlt.") }
         forward(address: address, port: port)
+    case ("watch", nil):
+        setvbuf(stdout, nil, _IOLBF, 0)
+        await Watcher(keepsWarm: true).run()
+    case ("journal", let count):
+        let time = Date.FormatStyle(date: .numeric, time: .standard)
+        for entry in Journal.read(last: count.flatMap(Int.init) ?? 40) {
+            print("\(entry.time.formatted(time))  \(entry.title)\(entry.note.isEmpty ? "" : "  (\(entry.note))")")
+        }
+    case ("check", nil):
+        guard let report = EngineCheck.run() else { fail("llama-server oder die Presets ließen sich nicht lesen.") }
+        print("llama.cpp \(report.version)")
+        if report.problems.isEmpty { print("Alle Presets passen.") }
+        for problem in report.problems { print("\(problem.model): \(problem.key): \(problem.reason)") }
+        if let problem = report.probeProblem { print(problem) } else if EngineCheck.probeSource != nil, FileManager.default.fileExists(atPath: Paths.workshop.appending(path: "bin/probe").path) { print("Die Sonde der Werkstatt baut.") }
+        if !report.isClean { exit(2) }
     default:
         print(usage)
     }

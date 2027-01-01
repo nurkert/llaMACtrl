@@ -255,7 +255,7 @@ final class ServerController {
     }
 
     /// The router recorded in router.pid, if that process is still a router.
-    private static func routerPID() -> pid_t? {
+    nonisolated static func routerPID() -> pid_t? {
         guard let text = try? String(contentsOf: Paths.pid, encoding: .utf8),
               let pid = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)),
               isRouter(pid) else { return nil }
@@ -284,7 +284,7 @@ final class ServerController {
         return handle
     }
 
-    private static func isRouter(_ pid: pid_t) -> Bool {
+    nonisolated private static func isRouter(_ pid: pid_t) -> Bool {
         guard kill(pid, 0) == 0 else { return false }
         let command = run("/bin/ps", ["-p", String(pid), "-o", "command="])
         return command.contains("llama-server") && command.contains("--models-preset")
@@ -294,7 +294,7 @@ final class ServerController {
         _ = run("/usr/bin/pkill", ["-KILL", "-P", String(pid)])
     }
 
-    private static func run(_ path: String, _ arguments: [String]) -> String {
+    nonisolated private static func run(_ path: String, _ arguments: [String]) -> String {
         let process = Process()
         let pipe = Pipe()
         process.executableURL = URL(filePath: path)

@@ -348,6 +348,8 @@ def build_probe():
         capture_output=True, text=True)
     if build.returncode != 0:
         raise Stop("Die Sonde ließ sich nicht gegen das installierte llama.cpp bauen: " + build.stderr.strip()[-400:])
+    # The watch service builds it again after an update of llama.cpp, to say early when it no longer fits.
+    shutil.copyfile(source, binary.with_name("probe.cpp"))
     return binary
 
 

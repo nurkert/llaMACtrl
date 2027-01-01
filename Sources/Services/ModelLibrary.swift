@@ -11,8 +11,15 @@ nonisolated enum ModelLibrary {
         return IniDocument(text: try String(contentsOf: Paths.presets, encoding: .utf8))
     }
 
-    static func save(_ document: IniDocument) throws {
+    /// Writes the presets. The state they replace is kept, and the journal notes what changed.
+    static func save(_ document: IniDocument, restoring: Bool = false) throws {
+        let old = (try? String(contentsOf: Paths.presets, encoding: .utf8)) ?? ""
+        guard old != document.text else { return }
+        PresetHistory.keep(old)
         try document.text.write(to: Paths.presets, atomically: true, encoding: .utf8)
+        let changes = PresetHistory.changes(from: IniDocument(text: old), to: document)
+        Journal.record(restoring ? .settingsRestored : .settingsChanged, cause: Journal.me,
+                       detail: changes.isEmpty ? "nur Notizen" : changes.joined(separator: "; "))
     }
 
     static func list() throws -> [LocalModel] {

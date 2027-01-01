@@ -13,12 +13,15 @@ import Foundation
 
 nonisolated enum ServerCommand {
     /// The arguments the router starts with, the same for both ways of running it.
-    static func arguments(host: String, port: Int, keepsLog: Bool = ServerCommand.keepsLog) -> [String] {
+    static func arguments(host: String, port: Int, keepsLog: Bool = ServerCommand.keepsLog,
+                          keepsContexts: Bool = Contexts.isOn) -> [String] {
         ["--models-preset", Paths.presets.path, "--models-max", "1",
          "--host", host, "--port", String(port),
          "--api-key-file", Paths.keys.path,
          // Counters for the dashboard; they live in the server's memory only.
          "--metrics"] + (keepsLog ? [] : ["--log-disable"])
+            // The router hands this on to every model it starts.
+            + (keepsContexts ? ["--slot-save-path", Paths.contexts.path] : [])
     }
 
     static let keepsLogKey = "keepsServerLog"

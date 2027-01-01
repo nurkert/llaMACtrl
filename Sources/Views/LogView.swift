@@ -1,10 +1,17 @@
 //
 //  LogView.swift
+//  Two records side by side: the journal of events, always on and free of content, and the
+//  server's own log, which is off unless the user wants it for a fault.
 //
 
 import SwiftUI
 
 struct LogView: View {
+    private enum Record: String, CaseIterable {
+        case journal = "Ereignisse", log = "Server-Log"
+    }
+
+    @State private var record = Record.journal
     @State private var lines: [String] = []
     @State private var query = ""
     @State private var errorsOnly = false
@@ -20,7 +27,9 @@ struct LogView: View {
 
     var body: some View {
         Group {
-            if !keepsLog && lines.isEmpty {
+            if record == .journal {
+                JournalView(query: query)
+            } else if !keepsLog && lines.isEmpty {
                 ContentUnavailableView("Protokoll ist aus", systemImage: "eye.slash",
                                        description: Text("Der Server schreibt nichts über Anfragen auf, weder Inhalte noch Zeiten. Für eine Fehlersuche lässt es sich oben einschalten; das gilt ab dem nächsten Start des Servers."))
             } else if visible.isEmpty {
@@ -42,17 +51,26 @@ struct LogView: View {
                 .defaultScrollAnchor(.bottom)
             }
         }
-        .searchable(text: $query, placement: .toolbar, prompt: "Log durchsuchen")
+        .searchable(text: $query, placement: .toolbar, prompt: record == .journal ? "Ereignisse durchsuchen" : "Log durchsuchen")
         .toolbar {
-            ToolbarItemGroup {
-                Toggle("Protokoll schreiben", systemImage: "record.circle", isOn: $keepsLog)
-                    .help("Server-Protokoll schreiben. Gilt ab dem nächsten Start des Servers.")
-                Toggle("Nur Fehler", systemImage: "exclamationmark.triangle", isOn: $errorsOnly)
-                    .help("Nur Fehler zeigen")
-                Button("Im Finder zeigen", systemImage: "folder") {
-                    NSWorkspace.shared.activateFileViewerSelecting([Paths.log])
+            ToolbarItem(placement: .principal) {
+                Picker("Aufzeichnung", selection: $record) {
+                    ForEach(Record.allCases, id: \.self) { Text($0.rawValue) }
                 }
-                .help("Log im Finder zeigen")
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            }
+            ToolbarItemGroup {
+                if record == .log {
+                    Toggle("Protokoll schreiben", systemImage: "record.circle", isOn: $keepsLog)
+                        .help("Server-Protokoll schreiben. Gilt ab dem nächsten Start des Servers.")
+                    Toggle("Nur Fehler", systemImage: "exclamationmark.triangle", isOn: $errorsOnly)
+                        .help("Nur Fehler zeigen")
+                }
+                Button("Im Finder zeigen", systemImage: "folder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([record == .journal ? Paths.journal : Paths.log])
+                }
+                .help("Datei im Finder zeigen")
             }
         }
         .task {

@@ -228,6 +228,23 @@ private struct ModelDetailView: View {
         let draftTokens = Binding(get: { current.draftTokens ?? 0 }, set: { settings.wrappedValue.draftTokens = $0 == 0 ? nil : $0 })
 
         return Form {
+            if let working = model.workingPreset(of: item) {
+                Section {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Geändert seit dem letzten Laden")
+                            Text("Mit den jetzigen Einstellungen hat dieses Modell noch nicht geladen. Der letzte Stand, mit dem es lief, ist aufgehoben.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 12)
+                        Button("Letzter funktionierender Stand") {
+                            draft = nil
+                            model.restoreWorkingPreset(of: item)
+                        }
+                        .help(working)
+                    }
+                }
+            }
             Section {
                 if let info, let system = model.system {
                     MemoryPlan(estimate: MemoryEstimate(info: info, settings: current), settings: current,
