@@ -18,13 +18,22 @@ struct OptimizeSheet: View {
             nil
         case .finished(let best, let gain, let changed):
             changed
-                ? ("\(best.label) ist \(gain.formatted(.percent.precision(.fractionLength(0)))) schneller und jetzt eingestellt.", .green)
+                ? ("\(best.label) ist jetzt eingestellt: \(Self.gains(answering: gain, reading: run.readingGain)).", .green)
                 : ("Die bisherige Einstellung ist schon die schnellste. Es wurde nichts geändert.", .secondary)
         case .failed(let message):
             (message, .red)
         case .cancelled:
             ("Abgebrochen. Es wurde nichts geändert.", .secondary)
         }
+    }
+
+    /// "Antworten 12 % schneller, Einlesen 30 % schneller"; a part that did not move is left out.
+    static func gains(answering: Double, reading: Double) -> String {
+        let percent = FloatingPointFormatStyle<Double>.Percent.percent.precision(.fractionLength(0))
+        var parts: [String] = []
+        if answering >= 0.03 { parts.append("Antworten \(answering.formatted(percent)) schneller") }
+        if reading >= 0.03 { parts.append("Einlesen \(reading.formatted(percent)) schneller") }
+        return parts.isEmpty ? "gleich schnell" : parts.joined(separator: ", ")
     }
 
     var body: some View {
@@ -42,7 +51,7 @@ struct OptimizeSheet: View {
             Form {
                 if run.trials.isEmpty {
                     Section {
-                        Text("Die App probiert MTP, die Zahl der Threads und die Batch-Größe durch, misst jeweils die Token pro Sekunde und stellt das Schnellste ein. Die Antworten des Modells ändern sich dadurch nicht.")
+                        Text("Die App probiert den Entwurf (MTP), die Zahl der Threads und drei Batch-Größen durch, misst jeweils die Tokens pro Sekunde beim Antworten und beim Einlesen und stellt das Schnellste ein. Die Antworten des Modells ändern sich dadurch nicht.")
                     } footer: {
                         Text("Das dauert einige Minuten. Der Server ist solange gestoppt und startet danach wieder.")
                     }
@@ -59,7 +68,12 @@ struct OptimizeSheet: View {
                         }
                     } footer: {
                         if let summary {
-                            Text(summary.text).foregroundStyle(summary.tint)
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(summary.text).foregroundStyle(summary.tint)
+                                if let cost = run.draftReadingCost {
+                                    Text("Der Entwurf bremst das Einlesen: \(cost.with.formatted(.number.precision(.fractionLength(0)))) statt \(cost.without.formatted(.number.precision(.fractionLength(0)))) Tokens/s, weil das Entwurfsmodell den Prompt mitlesen muss. Er lohnt sich, solange mehr geschrieben als neu gelesen wird; gegen langes Neulesen hilft „Kontext behalten“ unter „Dienste & System“.")
+                                }
+                            }
                         } else {
                             Text("Jede Zeile lädt das Modell neu. Bitte den Mac solange nicht stark belasten.")
                         }
@@ -67,7 +81,7 @@ struct OptimizeSheet: View {
                 }
             }
             .formStyle(.grouped)
-            .scrollDisabled(run.trials.count < 7)
+            .scrollDisabled(run.trials.count < 9)
         }
         .frame(width: 460)
         .fixedSize(horizontal: false, vertical: true)

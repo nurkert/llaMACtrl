@@ -11,7 +11,10 @@ nonisolated struct Tuning: Equatable, Sendable {
     var draftTokens: Int?
     /// nil leaves the choice to llama.cpp.
     var threads: Int?
+    /// Tokens the model computes in one go while reading a prompt.
     var microBatch: Int?
+    /// Tokens a request hands over at once; it has to be at least the micro batch, and llama.cpp's own is 2048.
+    var batch: Int? { microBatch.flatMap { $0 > 2048 ? $0 : nil } }
 
     init(draftTokens: Int? = nil, threads: Int? = nil, microBatch: Int? = nil) {
         self.draftTokens = draftTokens
@@ -44,6 +47,13 @@ nonisolated struct Tuning: Equatable, Sendable {
             document.set("ubatch-size", to: String(microBatch), in: section)
         } else {
             document.remove("ubatch-size", in: section)
+        }
+        // Only a micro batch above llama.cpp's own batch needs the batch raised with it; one the
+        // user set by hand for another reason stays.
+        if let batch {
+            document.set("batch-size", to: String(batch), in: section)
+        } else if let written = document.value("batch-size", in: section).flatMap(Int.init), written > 2048 {
+            document.remove("batch-size", in: section)
         }
     }
 }
