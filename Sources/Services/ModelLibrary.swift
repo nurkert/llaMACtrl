@@ -29,7 +29,8 @@ nonisolated enum ModelLibrary {
             let url = URL(filePath: path)
             return LocalModel(id: section, fileURL: url, fileSize: size(ofModel: url),
                               settings: ModelSettings(document: document, section: section),
-                              hasVision: document.value("mmproj", in: section) != nil)
+                              hasVision: document.value("mmproj", in: section) != nil,
+                              aliases: aliases(document.value("alias", in: section)))
         }
         return presets.sorted { $0.id < $1.id }
     }
@@ -110,6 +111,42 @@ nonisolated enum ModelLibrary {
         var document = try loadDocument()
         document.removeSection(model.id)
         try save(document)
+    }
+
+    static func aliases(_ value: String?) -> [String] {
+        (value ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
+
+    /// Gives a model the name it goes by in the app, the API and every client. The name it had
+    /// stays valid as an alias unless `keepingOld` is false, so nothing that uses it breaks.
+    static func rename(_ model: LocalModel, to name: String, keepingOld: Bool = true) throws {
+        if let problem = LocalModel.nameProblem(name, for: model, among: try list()) { throw AppError.server(problem) }
+        guard name != model.id else { return }
+        var document = try loadDocument()
+        document.renameSection(model.id, to: name)
+        var others = model.aliases.filter { $0 != name }
+        if keepingOld, !others.contains(model.id) { others.append(model.id) }
+        setAliases(others, of: name, in: &document)
+        try save(document)
+        // What is kept under the model's name follows it.
+        if (try? String(contentsOf: Paths.warmModel, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) == model.id {
+            try? Data((name + "\n").utf8).write(to: Paths.warmModel, options: .atomic)
+        }
+        PresetHistory.renameWorking(model.id, to: name)
+    }
+
+    static func removeAliases(of model: LocalModel) throws {
+        var document = try loadDocument()
+        setAliases([], of: model.id, in: &document)
+        try save(document)
+    }
+
+    private static func setAliases(_ aliases: [String], of section: String, in document: inout IniDocument) {
+        if aliases.isEmpty {
+            document.remove("alias", in: section)
+        } else {
+            document.set("alias", to: aliases.joined(separator: ","), in: section)
+        }
     }
 
     static func update(_ model: LocalModel, settings: ModelSettings) throws {

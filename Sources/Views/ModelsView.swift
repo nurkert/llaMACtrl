@@ -17,7 +17,7 @@ struct ModelsView: View {
         NavigationStack(path: $path) {
             list
                 .navigationDestination(for: LocalModel.ID.self) { id in
-                    ModelDetailView(id: id, optimize: { optimizing = $0 }, delete: { deleting = $0 })
+                    ModelDetailView(id: id, optimize: { optimizing = $0 }, delete: { deleting = $0 }, renamed: { path = [$0] })
                 }
         }
         .sheet(item: $optimizing) { OptimizeSheet(item: $0) }
@@ -203,6 +203,8 @@ private struct ModelDetailView: View {
     let id: LocalModel.ID
     let optimize: (LocalModel) -> Void
     let delete: (LocalModel) -> Void
+    /// Called with the new id: the page is found by it.
+    let renamed: (LocalModel.ID) -> Void
     /// The settings as edited and not yet saved; nil while they match the preset.
     @State private var draft: ModelSettings?
     @State private var info: GGUFInfo?
@@ -260,6 +262,8 @@ private struct ModelDetailView: View {
             } footer: {
                 Text("Die Rechnung folgt den Einstellungen darunter, noch bevor sie gesichert sind. Die GPU-Grenze lässt sich unter „Dienste & System“ verschieben.")
             }
+
+            NameSection(item: item, renamed: renamed)
 
             Section {
                 Picker("Kontext pro Anfrage", selection: settings.contextPerSlot) {
@@ -370,6 +374,59 @@ private struct ModelDetailView: View {
                 readError = error.localizedDescription
             }
         }
+    }
+}
+
+/// The one name a model goes by: in the app, in the API and in every client that lists the models.
+private struct NameSection: View {
+    @Environment(AppModel.self) private var model
+    let item: LocalModel
+    let renamed: (LocalModel.ID) -> Void
+    @State private var name = ""
+
+    private var problem: String? { LocalModel.nameProblem(name, for: item, among: model.models) }
+
+    var body: some View {
+        Section {
+            LabeledContent("Name") {
+                HStack(spacing: 10) {
+                    TextField("Name", text: $name, prompt: Text("zum Beispiel Glimmer"))
+                        .textFieldStyle(.roundedBorder)
+                        .labelsHidden()
+                        .frame(maxWidth: 260)
+                        .onSubmit(rename)
+                    Button("Umbenennen", action: rename)
+                        .disabled(name == item.id || problem != nil)
+                }
+            }
+            if name != item.id, !name.isEmpty, let problem {
+                Text(problem).font(.caption).foregroundStyle(.orange)
+            }
+            if WatchService.isReplacedAgentInstalled("pi-sync") {
+                // The older script tells the model families apart by their long lowercase names.
+                Label("Der alte Pi-Abgleich ist noch eingerichtet und kommt mit eigenen Namen nicht zurecht. Erst unter „Dienste & System“ den Wachdienst einrichten; er löst ihn ab.",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption).foregroundStyle(.orange)
+            }
+            if !item.aliases.isEmpty {
+                LabeledContent("Auch erreichbar als") {
+                    HStack(spacing: 10) {
+                        Text(item.aliases.joined(separator: ", ")).font(.body.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+                            .multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
+                        Button("Entfernen") { model.removeAliases(of: item) }
+                            .help("Die früheren Namen nicht mehr annehmen")
+                    }
+                }
+            }
+        } footer: {
+            Text("Unter diesem Namen erscheint das Modell in der App, in der API und in jedem Client, der die Modelle auflistet, auch in Pi. Groß- und Kleinschreibung zählt. Der bisherige Name bleibt als Alias gültig, damit nichts bricht, was ihn noch benutzt. Gilt ab dem nächsten Start des Servers.")
+        }
+        .onAppear { name = item.id }
+    }
+
+    private func rename() {
+        guard name != item.id, problem == nil, model.rename(item, to: name) else { return }
+        renamed(name)
     }
 }
 

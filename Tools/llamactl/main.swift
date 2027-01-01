@@ -22,6 +22,11 @@ let usage = """
                                    Statusseite (läuft, bis es beendet wird)
     llamactl journal [Anzahl]      die letzten Ereignisse anzeigen
     llamactl check                 die Presets gegen die installierte llama.cpp prüfen
+    llamactl model list            Modelle mit ihren Namen anzeigen
+    llamactl model rename <Name> <neuer Name>
+                                   einem Modell den Namen geben, unter dem es überall erscheint;
+                                   der alte bleibt als Alias gültig
+    llamactl pi-sync               die Modelle in Pis Liste eintragen
     """
 
 /// llama-server reads the key file only at start; launchd starts the stopped router again.
@@ -94,6 +99,21 @@ do {
     case ("forward", let address?):
         guard let port = arguments.dropFirst(2).first.flatMap(Int.init) else { fail("Port fehlt.") }
         forward(address: address, port: port)
+    case ("model", "list"):
+        for model in try ModelLibrary.list() {
+            print("\(model.id)\t\(model.fileURL.lastPathComponent)\(model.aliases.isEmpty ? "" : "\tauch: " + model.aliases.joined(separator: ", "))")
+        }
+    case ("model", "rename"):
+        guard arguments.count == 4 else { fail("Aufruf: llamactl model rename <Name> <neuer Name>") }
+        guard let model = try ModelLibrary.list().first(where: { $0.id == arguments[2] }) else { fail("Kein Modell namens „\(arguments[2])“.") }
+        try ModelLibrary.rename(model, to: arguments[3])
+        if !WatchService.isReplacedAgentInstalled("pi-sync") {
+            PiSync.run(models: try ModelLibrary.list(), renamed: (model.id, arguments[3]))
+        }
+        print("„\(model.id)“ heißt jetzt „\(arguments[3])“. Der alte Name bleibt als Alias gültig.")
+        restartRouter()
+    case ("pi-sync", nil):
+        print(PiSync.run(models: try ModelLibrary.list()) ? "Pis Liste aktualisiert." : "Nichts zu tun (Pi fehlt, kein Schlüssel namens „Pi“, oder die Liste stimmt schon).")
     case ("watch", nil):
         setvbuf(stdout, nil, _IOLBF, 0)
         await Watcher(keepsWarm: true).run()

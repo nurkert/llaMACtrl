@@ -362,6 +362,29 @@ final class AppModel {
         }
     }
 
+    /// Gives a model the name it goes by everywhere. Returns whether that worked.
+    @discardableResult
+    func rename(_ model: LocalModel, to name: String) -> Bool {
+        var done = false
+        attempt {
+            try ModelLibrary.rename(model, to: name)
+            configChanged()
+            // pi's default model follows the new name; the older sync script would not know to do that.
+            if !WatchService.isReplacedAgentInstalled("pi-sync") {
+                PiSync.run(models: models, port: port, renamed: (model.id, name))
+            }
+            done = true
+        }
+        return done
+    }
+
+    func removeAliases(of model: LocalModel) {
+        attempt {
+            try ModelLibrary.removeAliases(of: model)
+            configChanged()
+        }
+    }
+
     func update(_ model: LocalModel, settings: ModelSettings) {
         attempt {
             try ModelLibrary.update(model, settings: settings)
