@@ -429,7 +429,7 @@ final class AppModel {
     }
 
     // llama-server reads keys and presets once, at startup.
-    private func configChanged() {
+    func configChanged() {
         reload()
         needsRestart = server.state == .running
     }

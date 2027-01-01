@@ -26,6 +26,9 @@ let usage = """
     llamactl model rename <Name> <neuer Name>
                                    einem Modell den Namen geben, unter dem es überall erscheint;
                                    der alte bleibt als Alias gültig
+    llamactl model download <Link> [SHA-256]
+                                   eine GGUF-Datei laden, prüfen und einbinden; ein abgebrochener
+                                   Download macht beim nächsten Aufruf weiter
     llamactl pi-sync               die Modelle in Pis Liste eintragen
     """
 
@@ -112,6 +115,25 @@ do {
         }
         print("„\(model.id)“ heißt jetzt „\(arguments[3])“. Der alte Name bleibt als Alias gültig.")
         restartRouter()
+    case ("model", "download"):
+        guard (3...4).contains(arguments.count) else { fail("Aufruf: llamactl model download <Link> [SHA-256]") }
+        let source = try ModelDownload.source(arguments[2], checksum: arguments.count == 4 ? arguments[3] : "")
+        let result = try await ModelDownload.fetch(source) { step in
+            guard isatty(STDOUT_FILENO) != 0 else { return }
+            switch step {
+            case .receiving(let received, let total):
+                let size = ByteCountFormatter.string(fromByteCount: received, countStyle: .file)
+                let of = total.map { " von " + ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? ""
+                print("\r\u{1B}[K\(size)\(of)", terminator: "")
+            case .checking:
+                print("\r\u{1B}[KPrüfsumme wird berechnet …", terminator: "")
+            }
+            fflush(stdout)
+        }
+        if isatty(STDOUT_FILENO) != 0 { print("\r\u{1B}[K", terminator: "") }
+        try await ModelLibrary.register(file: result.file)
+        print("\(source.fileName) geladen\(result.isVerified ? ", Prüfsumme stimmt" : ", ohne Prüfsumme zum Vergleichen") und eingebunden.")
+        print("SHA-256 \(result.checksum)")
     case ("pi-sync", nil):
         print(PiSync.run(models: try ModelLibrary.list()) ? "Pis Liste aktualisiert." : "Nichts zu tun (Pi fehlt, kein Schlüssel namens „Pi“, oder die Liste stimmt schon).")
     case ("watch", nil):

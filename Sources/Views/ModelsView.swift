@@ -8,6 +8,7 @@ import UniformTypeIdentifiers
 struct ModelsView: View {
     @Environment(AppModel.self) private var model
     @State private var isImportPresented = false
+    @State private var isDownloadPresented = false
     @State private var isDropTargeted = false
     @State private var path: [LocalModel.ID] = []
     @State private var deleting: LocalModel?
@@ -73,6 +74,10 @@ struct ModelsView: View {
         .formStyle(.grouped)
         .toolbar {
             ToolbarItem {
+                Button("Laden", systemImage: "arrow.down.circle") { isDownloadPresented = true }
+                    .help("GGUF-Datei aus dem Netz laden")
+            }
+            ToolbarItem {
                 Button("Importieren", systemImage: "plus") { isImportPresented = true }
                     .help("GGUF-Datei importieren")
                     .disabled(model.isImporting)
@@ -111,6 +116,7 @@ struct ModelsView: View {
             Task { await model.importModels(from: files) }
             return true
         } isTargeted: { isDropTargeted = $0 }
+        .sheet(isPresented: $isDownloadPresented) { DownloadSheet() }
         .fileImporter(isPresented: $isImportPresented,
                       allowedContentTypes: [UTType(filenameExtension: "gguf") ?? .data],
                       allowsMultipleSelection: true) { result in
