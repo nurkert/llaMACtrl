@@ -40,6 +40,17 @@ struct DashboardView: View {
                                detail: board.system.map { $0.swapUsed > 50_000_000 ? "Auslagerung \(Self.gigabytes($0.swapUsed))" : "Keine Auslagerung" } ?? "",
                                series: board.memory,
                                ceiling: board.system.map { Double($0.memoryTotal) / 1_073_741_824 })
+                    if let sensors = board.sensors, sensors.chip != nil || sensors.power != nil {
+                        MetricCard(title: "Temperatur", symbol: "thermometer.medium", tint: .red,
+                                   value: sensors.chip.map { Self.number($0, digits: 0) } ?? "–", unit: "°C am Chip",
+                                   detail: Self.cooling(sensors),
+                                   series: board.temperature, ceiling: 110)
+                        MetricCard(title: "Leistung", symbol: "bolt.fill", tint: .yellow,
+                                   value: sensors.power.map { Self.number($0, digits: 0) } ?? "–", unit: "Watt",
+                                   detail: Self.efficiency(watts: sensors.power, speed: board.currentSpeed,
+                                                           peak: board.power.map(\.value).max()),
+                                   series: board.power, ceiling: nil)
+                    }
                 }
                 LazyVGrid(columns: narrow, spacing: 14) {
                     GaugeCard(title: "GPU-Speicher", symbol: "square.stack.3d.up", tint: .orange,
@@ -66,6 +77,24 @@ struct DashboardView: View {
             }
             .padding(20)
         }
+    }
+
+    /// "Lüfter 3.813 U/min (72 %) · SSD 61 °C"
+    static func cooling(_ sensors: SensorSample) -> String {
+        var parts: [String] = []
+        if let fan = sensors.fan {
+            let share = sensors.fanFraction.map { " (\(number($0 * 100, digits: 0)) %)" } ?? ""
+            parts.append(fan < 1 ? "Lüfter steht" : "Lüfter \(Int(fan.rounded()).formatted()) U/min\(share)")
+        }
+        if let storage = sensors.storage { parts.append("SSD \(number(storage, digits: 0)) °C") }
+        return parts.isEmpty ? "Der ganze Mac, gemessen am heißesten Punkt" : parts.joined(separator: " · ")
+    }
+
+    /// While the model writes, what a token costs; else the highest draw seen.
+    static func efficiency(watts: Double?, speed: Double, peak: Double?) -> String {
+        let top = peak.map { "Spitze \(number($0, digits: 0)) W" } ?? "Der ganze Mac an der Steckdose"
+        guard let watts, watts > 0, speed > 0.5 else { return top }
+        return "\(top) · \(number(watts / speed, digits: 1)) Joule pro Token"
     }
 
     private var gpuFraction: Double? {
