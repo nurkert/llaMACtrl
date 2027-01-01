@@ -27,6 +27,8 @@ final class AppModel {
     /// The one temporary conversation of the chat pane.
     let chat = ChatSession()
     let dashboard = Dashboard()
+    /// The workshop's one run; it lives here so that leaving the pane does not lose it.
+    let workshop = AbliterationRun()
     var errorMessage: String?
 
     var host: String { didSet { Self.defaults.set(host, forKey: "host") } }

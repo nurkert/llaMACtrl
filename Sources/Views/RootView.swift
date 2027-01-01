@@ -37,6 +37,7 @@ struct RootView: View {
                 case .dashboard: DashboardView()
                 case .chat: ChatView(session: model.chat)
                 case .models: ModelsView()
+                case .workshop: WorkshopView()
                 case .operation: OperationView()
                 case .keys: KeysView()
                 case .tunnel: TunnelView()

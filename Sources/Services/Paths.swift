@@ -48,6 +48,40 @@ nonisolated enum Paths {
             .map { URL(filePath: $0) }
     }
 
+    // The workshop: original weights in, an edited GGUF out. Everything in between stays in its folder.
+    static var originals: URL { root.appending(path: "originals") }
+    static var workshop: URL { root.appending(path: "abliteration") }
+    static var workshopPrompts: URL { workshop.appending(path: "prompts") }
+    static var workshopRuns: URL { workshop.appending(path: "runs") }
+    static var workshopWeights: URL { workshop.appending(path: "weights") }
+    /// The unchanged models as GGUF, made for measuring when the model list has none.
+    static var workshopBases: URL { workshop.appending(path: "base") }
+    static var workshopLog: URL { workshop.appending(path: "worker.log") }
+
+    static var workshopPython: URL? {
+        let python = root.appending(path: "tools/venv/bin/python")
+        return FileManager.default.isExecutableFile(atPath: python.path) ? python : nil
+    }
+
+    /// llama.cpp's converter, from the newest checkout under tools: new architectures need a new converter.
+    static var converter: URL? {
+        let tools = root.appending(path: "tools").resolvingSymlinksInPath()
+        let checkouts = (try? FileManager.default.contentsOfDirectory(at: tools, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        return checkouts.map { $0.appending(path: "convert_hf_to_gguf.py") }
+            .filter { FileManager.default.fileExists(atPath: $0.path) }
+            .max { modified($0) < modified($1) }
+    }
+
+    private static func modified(_ url: URL) -> Date {
+        (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+    }
+
+    static var quantizeBinary: URL? {
+        ["/opt/homebrew/bin/llama-quantize", "/usr/local/bin/llama-quantize"]
+            .first { FileManager.default.isExecutableFile(atPath: $0) }
+            .map { URL(filePath: $0) }
+    }
+
     // The pi coding agent, which the chat can put behind a conversation.
     static var agentBinary: URL? {
         [URL.homeDirectory.appending(path: ".local/bin/pi").path, "/opt/homebrew/bin/pi", "/usr/local/bin/pi"]

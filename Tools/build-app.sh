@@ -21,6 +21,9 @@ find "$B/Sources" -name '*.swift' -print0 | xargs -0 swiftc -O -wmo -swift-versi
     -module-name LlamaControl -o "$APP/Contents/MacOS/Llama Control"
 mkdir "$B/AppIcon.iconset"
 cp Resources/Assets.xcassets/AppIcon.appiconset/icon_*.png "$B/AppIcon.iconset/"
+# The workshop's worker and the probe it builds against the installed llama.cpp;
+# the app runs the worker with the Python under ~/llm-local/tools/venv.
+cp Tools/abliterate/abliterate.py Tools/abliterate/probe.cpp "$APP/Contents/Resources/"
 iconutil -c icns -o "$APP/Contents/Resources/AppIcon.icns" "$B/AppIcon.iconset"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

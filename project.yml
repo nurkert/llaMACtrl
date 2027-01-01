@@ -29,6 +29,11 @@ targets:
     sources:
       - path: Sources
       - path: Resources/Assets.xcassets
+      # The workshop's worker and the probe it builds, run with the Python under ~/llm-local/tools/venv.
+      - path: Tools/abliterate/abliterate.py
+        buildPhase: resources
+      - path: Tools/abliterate/probe.cpp
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.github.nurkert.LlamaControl

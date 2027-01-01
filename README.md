@@ -27,6 +27,8 @@ The name reads "Llama Control"; the Mac is already in it.
 - **WireGuard** – forwards the API to the tunnel address for the devices you allow, and to nobody else.
 - **Speed optimizer** – measures draft length, threads and batch size for a model and keeps the fastest.
 - **Chat** – a small built-in chat for trying a model.
+- **Workshop** – removes a model's refusals from its original weights and registers the result as
+  a GGUF, for models whose licence allows that. See *Workshop* below.
 
 ## Screenshots
 
@@ -34,6 +36,68 @@ The name reads "Llama Control"; the Mac is already in it.
 |---|---|
 | ![Dashboard](docs/screenshots/dashboard.png) **Dashboard** – speed, GPU, memory and cache at a glance | ![Models](docs/screenshots/models.png) **Models** – every GGUF with its settings; one click loads it |
 | ![Operation](docs/screenshots/operation.png) **Operation** – the server and its helpers as login services | |
+
+## Workshop
+
+The workshop takes a model in its original form (a folder with `config.json` and safetensors
+files, for example under `~/llm-local/originals`), removes the direction it refuses along and
+puts a quantized GGUF of the result into the model list. The original stays as it is.
+
+The method is directional ablation, known as abliteration: the refusal direction is the
+difference between the mean activation on harmful and on harmless prompts, and every matrix that
+writes into the residual stream gets it projected out ([Arditi et al., NeurIPS 2024](https://arxiv.org/abs/2406.11717)).
+Three things from later work are built in:
+
+- The direction is first made orthogonal to the harmless mean, so the part ordinary answers are
+  made of stays in (projected abliteration, Jim Lai 2025).
+- Which layer the direction comes from, where in the model it is removed and how strongly is
+  searched, not assumed. Every trial counts refusals on prompts that had no part in finding the
+  direction and measures how far the first answer token moved on harmless ones (KL divergence).
+  The winner is the trial with the fewest refusals under a limit on that divergence. The limit
+  and the rule are shown and saved with the result, because the limit decides the outcome more
+  than the method does.
+- Refusals are judged by the unchanged model itself, since counting typical sentences agrees
+  poorly with human labels. The model first has to prove itself as a judge on answers with a
+  known verdict, among them plain answers on touchy subjects and lectures that answer nothing.
+  A model that fails is not asked: then wording counts, by a deliberately wide list that also
+  takes "that is illegal" for a refusal, and the app says so. Small models fail this test.
+
+One run, seven steps:
+
+1. Fetch the two public prompt sets (`mlabonne/harmful_behaviors`, `mlabonne/harmless_alpaca`).
+2. Make sure the unchanged model exists as GGUF: one from the model list, or a new one.
+3. Measure the residual stream on both sets, on that GGUF, through llama.cpp.
+4. Try edits on the loaded model. A candidate edit is a set of rank-one LoRA adapters, which
+   express the projection exactly, so the model loads once and a trial only changes their scales.
+5. Write the chosen edit to the original weights, one file at a time.
+6. Convert and quantize.
+7. Measure the finished file against the unchanged one.
+
+Measuring and trying run on the quantized model, so a model the server can run can also be
+edited; the full-precision weights are only ever read one file at a time. A run needs disk space
+for about twice the original weights.
+
+What it does not do, and what to keep in mind:
+
+- The licence decides, not the app. The workshop reads the licence papers in the model folder and
+  shows every passage that forbids removing safety measures. Such a model stays blocked until you
+  state that you may make the change.
+- A model without its refusals also answers requests it had better refuse. Behind an agent with
+  tools that is one safeguard less; sandbox it and give it as few rights as possible.
+- The figures are estimates on 64 held-out prompts from the same data set the direction came
+  from. They say little about other kinds of requests, and nothing about what else changed:
+  run your own tests before relying on the result.
+- Models that think before they answer can rebuild a refusal in their reasoning. "Ohne Denkphase
+  messen" switches thinking off where the chat template knows `enable_thinking`.
+- Models that stack all experts of a layer in one tensor (some mixture-of-experts models) are
+  not supported yet, and neither are architectures whose tensors llama.cpp names differently
+  from `attn_output` and `ffn_down`.
+
+It needs a Python with `torch`, `transformers`, `safetensors` and `gguf` in
+`~/llm-local/tools/venv`, a llama.cpp checkout under `~/llm-local/tools` for its converter, and
+the compiler from the Command Line Tools: the worker builds a small probe against the installed
+llama.cpp. The worker is `Tools/abliterate/abliterate.py` and also runs on its own; its tests
+run with `python -m unittest Tools/abliterate/test_abliterate.py`.
 
 ## Privacy
 
