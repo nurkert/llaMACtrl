@@ -203,7 +203,7 @@ private struct ModelRow: View {
 }
 
 /// One model on its own page: where its memory goes, every setting with what it does, and the file.
-private struct ModelDetailView: View {
+struct ModelDetailView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let id: LocalModel.ID
