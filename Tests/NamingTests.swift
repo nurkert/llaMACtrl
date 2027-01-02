@@ -58,3 +58,24 @@ import Testing
         #expect(Contexts.fileName(model("Glimmer"), slot: 1).hasSuffix("~1.bin"))
     }
 }
+
+@Suite struct ServerNamesTests {
+    private func model(_ id: String, aliases: [String] = []) -> LocalModel {
+        LocalModel(id: id, fileURL: URL(filePath: "/models/\(id).gguf"), fileSize: 1, hasVision: false, aliases: aliases)
+    }
+
+    @Test("a server from before a rename is read and asked under the old name")
+    func olderServer() {
+        let models = [model("Glimmer", aliases: ["muse-glimmer-q6"]), model("qwen")]
+        let reported: [String: ModelStatus] = ["muse-glimmer-q6": .loaded, "qwen": .unloaded]
+        let older = ServerNames.older(for: models, reported: reported.keys)
+        #expect(older == ["Glimmer": "muse-glimmer-q6"])
+        #expect(ServerNames.current(reported, older: older) == ["Glimmer": .loaded, "qwen": .unloaded])
+    }
+
+    @Test("a server that knows the new name needs no translation")
+    func currentServer() {
+        let models = [model("Glimmer", aliases: ["muse-glimmer-q6"])]
+        #expect(ServerNames.older(for: models, reported: ["Glimmer"]).isEmpty)
+    }
+}

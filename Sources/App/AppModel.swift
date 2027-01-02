@@ -90,8 +90,8 @@ final class AppModel {
     var baseURL: URL { URL(string: "http://\(host):\(port)") ?? URL(string: "http://127.0.0.1:8080")! }
     var apiBaseURL: String { baseURL.appending(path: "v1").absoluteString }
     var tunnelURL: String { "http://\(tunnelAddress):\(port)/v1" }
-    var client: RouterClient { RouterClient(baseURL: baseURL, apiKey: keys.first?.value) }
-    var chatClient: ChatClient { ChatClient(baseURL: baseURL, apiKey: keys.first?.value) }
+    var client: RouterClient { RouterClient(baseURL: baseURL, apiKey: keys.first?.value, names: server.names) }
+    var chatClient: ChatClient { ChatClient(baseURL: baseURL, apiKey: keys.first?.value, names: server.names) }
     var isLocalOnly: Bool { host == "127.0.0.1" || host == "localhost" }
 
     /// The model the overview is about: the one in memory or on its way there, else the first.
@@ -127,6 +127,8 @@ final class AppModel {
         Paths.prepareRoot()
         TunnelAllowList.write(tunnelDevices)
         reload()
+        // A relaunched app no longer knows what was changed while the server ran; the files do.
+        needsRestart = ServerController.runsOlderPresets()
         await refreshSystem()
         if system?.serviceInstalled == true || system?.loginServiceInstalled == true {
             // launchd decides whether it runs; the app only watches.
@@ -206,6 +208,7 @@ final class AppModel {
     func reload() {
         attempt {
             models = try ModelLibrary.list()
+            server.library = models
             unregistered = ModelLibrary.unregisteredFiles(known: models)
             keys = try KeyStore.load()
             piKey = KeyStore.piKey

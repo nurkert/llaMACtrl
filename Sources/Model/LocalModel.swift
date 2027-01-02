@@ -48,6 +48,30 @@ nonisolated struct LocalModel: Identifiable, Equatable {
     }
 }
 
+/// A server that was started before a model got its new name still knows it under the old one,
+/// which the model keeps as an alias. This finds the name to use for each such model.
+nonisolated enum ServerNames {
+    /// The model's current name → the name the running server reports, where the two differ.
+    static func older(for models: [LocalModel], reported: some Collection<String>) -> [String: String] {
+        let reported = Set(reported)
+        var names: [String: String] = [:]
+        for model in models where !reported.contains(model.id) {
+            if let old = model.aliases.first(where: reported.contains) { names[model.id] = old }
+        }
+        return names
+    }
+
+    /// The server's answer, told by the names the models have now.
+    static func current<Value>(_ reported: [String: Value], older: [String: String]) -> [String: Value] {
+        var result = reported
+        for (name, old) in older {
+            result[name] = reported[old]
+            result[old] = nil
+        }
+        return result
+    }
+}
+
 nonisolated enum ModelStatus: Equatable {
     case unloaded, loading, loaded, sleeping
     case other(String)

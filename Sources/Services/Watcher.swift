@@ -22,6 +22,7 @@ actor Watcher {
 
     private var round = 0
     private var lastStatuses: [String: ModelStatus]?
+    private var older: [String: String] = [:]
     private var lastServer: pid_t?
     private var lastWarm = Date.distantPast
     private var models: [LocalModel] = []
@@ -54,7 +55,7 @@ actor Watcher {
         round += 1
         let settings = WatchSettings.load()
         let key = (try? String(contentsOf: Paths.keys, encoding: .utf8)).flatMap { APIKey.parse($0).first?.value }
-        let client = RouterClient(baseURL: settings.serverURL, apiKey: key)
+        var client = RouterClient(baseURL: settings.serverURL, apiKey: key)
         refreshModels(settings: settings)
 
         // The server is up when it answers; its process number tells one run from the next.
@@ -66,6 +67,11 @@ actor Watcher {
             guard let answer = try? await client.modelStatuses() else { return }
             statuses = answer
         }
+        // A server started before a rename goes by the old names: it is asked under those,
+        // and the journal keeps saying what the server itself says.
+        older = ServerNames.older(for: models, reported: statuses.keys)
+        client.names = older
+        let current = ServerNames.current(statuses, older: older)
         if server != lastServer || statuses != lastStatuses {
             let entries = watch.observe(.init(time: .now, server: server, statuses: statuses), journal: Journal.read(last: 60))
             for entry in entries { await react(to: entry, client: client, settings: settings) }
@@ -73,14 +79,14 @@ actor Watcher {
         lastServer = server
         lastStatuses = statuses
 
-        let loaded = models.first { statuses[$0.id] == .loaded }
-        if healthy { await keepWarm(statuses: statuses, loaded: loaded, client: client) }
+        let loaded = models.first { current[$0.id] == .loaded }
+        if healthy { await keepWarm(statuses: current, loaded: loaded, client: client) }
         await readSlots(of: loaded, client: client, settings: settings)
 
         if round % 5 == 1 { await checkMac(server: server, settings: settings) }
         if round % 150 == 1 { checkEngine() } else { recheckChangedPresets() }
         if round % 300 == 0 { Journal.trim() }
-        publish(server: server, statuses: statuses, settings: settings)
+        publish(server: server, statuses: current, settings: settings)
     }
 
     /// Reads the presets again when they have changed, and lets everything that goes by them follow.
@@ -99,7 +105,8 @@ actor Watcher {
         Journal.record(entry)
         switch entry.kind {
         case .modelLoaded:
-            guard let id = entry.subject else { return }
+            guard let reported = entry.subject else { return }
+            let id = older.first { $0.value == reported }?.key ?? reported
             PresetHistory.markWorking(id, serverStarted: Self.serverStarted())
             // Right away, not on the next round: the slot has to be full before a request takes it.
             plan = ContextPlan()

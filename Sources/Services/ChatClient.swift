@@ -13,6 +13,7 @@ nonisolated struct ChatClient: Sendable {
 
     let baseURL: URL
     let apiKey: String?
+    var names: [String: String] = [:]
 
     private struct Body: Encodable {
         let model: String
@@ -56,7 +57,7 @@ nonisolated struct ChatClient: Sendable {
                     request.httpMethod = "POST"
                     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
                     if let apiKey { request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization") }
-                    request.httpBody = try JSONEncoder().encode(Body(model: model, messages: turns, stream: true))
+                    request.httpBody = try JSONEncoder().encode(Body(model: names[model] ?? model, messages: turns, stream: true))
 
                     let (bytes, response) = try await Self.session.bytes(for: request)
                     let status = (response as? HTTPURLResponse)?.statusCode ?? 200

@@ -25,7 +25,14 @@ enum ServerState: Equatable {
 @Observable
 final class ServerController {
     private(set) var state = ServerState.stopped
-    private(set) var statuses: [String: ModelStatus] = [:]
+    /// Every model's state, by the name it has now.
+    var statuses: [String: ModelStatus] { ServerNames.current(reported, older: names) }
+    /// Names the running server still uses for models renamed since it started.
+    var names: [String: String] { ServerNames.older(for: library, reported: reported.keys) }
+    /// The models as the presets list them; the app keeps this current.
+    var library: [LocalModel] = []
+    /// What the server answered, under its own names.
+    private var reported: [String: ModelStatus] = [:]
     /// True while launchd owns the server.
     private(set) var usesService = false
 
@@ -158,7 +165,7 @@ final class ServerController {
         polling?.cancel()
         polling = Task { [weak self] in
             while !Task.isCancelled {
-                if let statuses = try? await client.modelStatuses() { self?.statuses = statuses }
+                if let statuses = try? await client.modelStatuses() { self?.reported = statuses }
                 self?.checkAdoptedProcess()
                 try? await Task.sleep(for: .seconds(2))
             }
@@ -204,7 +211,7 @@ final class ServerController {
         try? FileManager.default.removeItem(at: Paths.serviceFlag)
         if let pid = Self.routerPID() { await Self.terminate(pid) }
         pid = nil
-        statuses = [:]
+        reported = [:]
         state = .stopped
     }
 
@@ -225,10 +232,10 @@ final class ServerController {
             if state != .running { runningSince = .now }
             state = .running
             startingSince = nil
-            if let statuses = try? await client.modelStatuses() { self.statuses = statuses }
+            if let statuses = try? await client.modelStatuses() { self.reported = statuses }
             return
         }
-        statuses = [:]
+        reported = [:]
         guard enabled else {
             if state != .starting { state = .stopped }
             return
@@ -250,7 +257,7 @@ final class ServerController {
         startingSince = nil
         pid = nil
         process = nil
-        statuses = [:]
+        reported = [:]
         try? FileManager.default.removeItem(at: Paths.pid)
     }
 
@@ -260,6 +267,14 @@ final class ServerController {
               let pid = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)),
               isRouter(pid) else { return nil }
         return pid
+    }
+
+    /// True when a router is running that started before the presets last changed.
+    /// The pid file is written when the server starts.
+    nonisolated static func runsOlderPresets() -> Bool {
+        func changed(_ url: URL) -> Date? { (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate }
+        guard routerPID() != nil, let started = changed(Paths.pid), let presets = changed(Paths.presets) else { return false }
+        return presets > started
     }
 
     /// SIGTERM first: the router shuts its model instance down itself, and a loaded model takes a moment.
