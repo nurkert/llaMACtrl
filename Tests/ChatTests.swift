@@ -162,6 +162,18 @@ import Testing
         #expect(document.text == preset)
     }
 
+    @Test func `a micro batch above the batch raises the batch with it`() {
+        var document = IniDocument(text: preset)
+        Tuning(microBatch: 4096).apply(to: &document, section: "m")
+        #expect(document.value("batch-size", in: "m") == "4096")
+        Tuning(microBatch: 1024).apply(to: &document, section: "m")
+        #expect(document.value("batch-size", in: "m") == nil)
+        // A smaller batch the user wrote is theirs.
+        document.set("batch-size", to: "512", in: "m")
+        Tuning().apply(to: &document, section: "m")
+        #expect(document.value("batch-size", in: "m") == "512")
+    }
+
     @Test func `a gain inside the noise does not count`() {
         let base = Measurement(generation: 38, prefill: 470)
         #expect(!Measurement(generation: 38.9, prefill: 470).answersFaster(than: base))

@@ -35,10 +35,26 @@ final class OptimizationRun {
 
     private(set) var trials: [Trial] = []
     var phase = Phase.idle
+    /// How much faster the winner reads a prompt, 0.12 for 12 %.
+    private(set) var readingGain = 0.0
+
+    /// What drafting costs while a prompt is read: the draft model has to read it too. Nothing can be
+    /// set to avoid that, so it is only said. nil when both were not measured or the cost is small.
+    var draftReadingCost: (with: Double, without: Double)? {
+        func reading(_ drafting: Bool) -> Double? {
+            trials.compactMap { trial -> Double? in
+                guard case .measured(let result) = trial.outcome, (trial.tuning.draftTokens != nil) == drafting else { return nil }
+                return result.prefill
+            }.max()
+        }
+        guard let with = reading(true), let without = reading(false), without > with * 1.1 else { return nil }
+        return (with, without)
+    }
 
     /// Returns the fastest tuning and what it gains over the current one.
     func search(document: IniDocument, section: String) async throws -> (best: Tuning, gain: Double, changed: Bool) {
         trials = []
+        readingGain = 0
         phase = .running
         let current = Tuning(document: document, section: section)
         guard let baseline = try await measure(current, document: document, section: section) else {
@@ -72,15 +88,19 @@ final class OptimizationRun {
             }
         }
 
-        // Larger batches only change how fast a prompt is read.
-        if best.tuning.microBatch != 2048 {
+        // Batches only change how fast a prompt is read, and that is what a long session waits for
+        // after every reload. Each size is tried; a larger one that gains nothing ends the row.
+        for size in [1024, 2048, 4096] where size != best.tuning.microBatch {
             var candidate = best.tuning
-            candidate.microBatch = 2048
-            if let result = try await measure(candidate, document: document, section: section),
-               result.readsFaster(than: best.result) {
+            candidate.microBatch = size
+            guard let result = try await measure(candidate, document: document, section: section) else { break }
+            if result.readsFaster(than: best.result) {
                 best = (candidate, result)
+            } else if size > (best.tuning.microBatch ?? 512) {
+                break
             }
         }
+        readingGain = baseline.prefill > 0 ? best.result.prefill / baseline.prefill - 1 : 0
 
         return (best.tuning, best.result.generation / baseline.generation - 1, best.tuning != current)
     }

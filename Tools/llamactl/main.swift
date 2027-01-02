@@ -18,6 +18,18 @@ let usage = """
     llamactl forward <Adresse> <Port>
                                    Verbindungen an der WireGuard-Adresse annehmen und an den
                                    Server auf 127.0.0.1 weiterreichen (läuft, bis es beendet wird)
+    llamactl watch                 der Wachdienst: Journal, Warmhalten, Kontexte, Warnungen und
+                                   Statusseite (läuft, bis es beendet wird)
+    llamactl journal [Anzahl]      die letzten Ereignisse anzeigen
+    llamactl check                 die Presets gegen die installierte llama.cpp prüfen
+    llamactl model list            Modelle mit ihren Namen anzeigen
+    llamactl model rename <Name> <neuer Name>
+                                   einem Modell den Namen geben, unter dem es überall erscheint;
+                                   der alte bleibt als Alias gültig
+    llamactl model download <Link> [SHA-256]
+                                   eine GGUF-Datei laden, prüfen und einbinden; ein abgebrochener
+                                   Download macht beim nächsten Aufruf weiter
+    llamactl pi-sync               die Modelle in Pis Liste eintragen
     """
 
 /// llama-server reads the key file only at start; launchd starts the stopped router again.
@@ -27,6 +39,7 @@ func restartRouter() {
         print("Der Server läuft gerade nicht; die Änderung gilt ab dem nächsten Start.")
         return
     }
+    Journal.request(.restart, by: "llamactl")
     kill(pid, SIGTERM)
     print("Server neu gestartet, damit die Änderung gilt. Das Modell lädt bei der nächsten Anfrage.")
 }
@@ -89,6 +102,55 @@ do {
     case ("forward", let address?):
         guard let port = arguments.dropFirst(2).first.flatMap(Int.init) else { fail("Port fehlt.") }
         forward(address: address, port: port)
+    case ("model", "list"):
+        for model in try ModelLibrary.list() {
+            print("\(model.id)\t\(model.fileURL.lastPathComponent)\(model.aliases.isEmpty ? "" : "\tauch: " + model.aliases.joined(separator: ", "))")
+        }
+    case ("model", "rename"):
+        guard arguments.count == 4 else { fail("Aufruf: llamactl model rename <Name> <neuer Name>") }
+        guard let model = try ModelLibrary.list().first(where: { $0.id == arguments[2] }) else { fail("Kein Modell namens „\(arguments[2])“.") }
+        try ModelLibrary.rename(model, to: arguments[3])
+        if !WatchService.isReplacedAgentInstalled("pi-sync") {
+            PiSync.run(models: try ModelLibrary.list(), renamed: (model.id, arguments[3]))
+        }
+        print("„\(model.id)“ heißt jetzt „\(arguments[3])“. Der alte Name bleibt als Alias gültig.")
+        restartRouter()
+    case ("model", "download"):
+        guard (3...4).contains(arguments.count) else { fail("Aufruf: llamactl model download <Link> [SHA-256]") }
+        let source = try ModelDownload.source(arguments[2], checksum: arguments.count == 4 ? arguments[3] : "")
+        let result = try await ModelDownload.fetch(source) { step in
+            guard isatty(STDOUT_FILENO) != 0 else { return }
+            switch step {
+            case .receiving(let received, let total):
+                let size = ByteCountFormatter.string(fromByteCount: received, countStyle: .file)
+                let of = total.map { " von " + ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? ""
+                print("\r\u{1B}[K\(size)\(of)", terminator: "")
+            case .checking:
+                print("\r\u{1B}[KPrüfsumme wird berechnet …", terminator: "")
+            }
+            fflush(stdout)
+        }
+        if isatty(STDOUT_FILENO) != 0 { print("\r\u{1B}[K", terminator: "") }
+        try await ModelLibrary.register(file: result.file)
+        print("\(source.fileName) geladen\(result.isVerified ? ", Prüfsumme stimmt" : ", ohne Prüfsumme zum Vergleichen") und eingebunden.")
+        print("SHA-256 \(result.checksum)")
+    case ("pi-sync", nil):
+        print(PiSync.run(models: try ModelLibrary.list()) ? "Pis Liste aktualisiert." : "Nichts zu tun (Pi fehlt, kein Schlüssel namens „Pi“, oder die Liste stimmt schon).")
+    case ("watch", nil):
+        setvbuf(stdout, nil, _IOLBF, 0)
+        await Watcher(keepsWarm: true).run()
+    case ("journal", let count):
+        let time = Date.FormatStyle(date: .numeric, time: .standard)
+        for entry in Journal.read(last: count.flatMap(Int.init) ?? 40) {
+            print("\(entry.time.formatted(time))  \(entry.title)\(entry.note.isEmpty ? "" : "  (\(entry.note))")")
+        }
+    case ("check", nil):
+        guard let report = EngineCheck.run() else { fail("llama-server oder die Presets ließen sich nicht lesen.") }
+        print("llama.cpp \(report.version)")
+        if report.problems.isEmpty { print("Alle Presets passen.") }
+        for problem in report.problems { print("\(problem.model): \(problem.key): \(problem.reason)") }
+        if let problem = report.probeProblem { print(problem) } else if EngineCheck.probeSource != nil, FileManager.default.fileExists(atPath: Paths.workshop.appending(path: "bin/probe").path) { print("Die Sonde der Werkstatt baut.") }
+        if !report.isClean { exit(2) }
     default:
         print(usage)
     }

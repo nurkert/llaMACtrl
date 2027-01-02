@@ -14,9 +14,12 @@ struct OperationView: View {
             ServiceSection()
             if let system = model.system {
                 if !system.agents.isEmpty { AgentsSection(agents: system.agents) }
+                WatchSection()
                 WarmSection()
+                ContextSection()
                 SystemSection(system: system, gpuLimit: $gpuLimit)
                 EngineSection(system: system)
+                HistorySection()
             } else {
                 Section { ProgressView().frame(maxWidth: .infinity) }
             }
@@ -94,6 +97,127 @@ private struct ServiceSection: View {
     }
 }
 
+/// The service behind journal, alerts, contexts and the status page.
+private struct WatchSection: View {
+    @Environment(AppModel.self) private var model
+    @State private var asksToRemove = false
+
+    private var installed: Bool { WatchService.isInstalled }
+
+    var body: some View {
+        let settings = model.watchSettings
+        Section {
+            HStack(spacing: 12) {
+                IconTile(symbol: "eye", tint: installed ? .green : .gray, size: 28)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(installed ? "Läuft als Dienst" : "Läuft nur mit der App")
+                    Text(installed ? "Startet nach der Anmeldung von selbst und arbeitet ohne die App."
+                                   : "Solange die App offen ist, wacht sie selbst. Ein Modell lädt sie dabei nicht von sich aus.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 12)
+                if installed {
+                    Button("Entfernen …") { asksToRemove = true }
+                } else {
+                    Button("Als Dienst einrichten") { Task { await model.installWatch() } }
+                }
+            }
+            Toggle("Mitteilungen bei Störungen", isOn: Binding(get: { settings.notifies }, set: { isOn in model.changeWatch { $0.notifies = isOn } }))
+            Toggle("Statusseite", isOn: Binding(get: { settings.statusPort > 0 }, set: { isOn in model.changeWatch { $0.statusPort = isOn ? 8090 : 0 } }))
+            if settings.statusPort > 0 {
+                ValueRow(title: "Auf diesem Mac", value: "http://127.0.0.1:\(settings.statusPort)")
+                if !settings.tunnelAddress.isEmpty {
+                    ValueRow(title: "Im Tunnel", value: "http://\(settings.tunnelAddress):\(settings.statusPort)")
+                }
+            }
+        } header: {
+            Text("Wachdienst")
+        } footer: {
+            Text("Der Wachdienst schreibt auf, was mit Server und Modellen geschieht und wer es ausgelöst hat (unter „Protokoll“), meldet Absturz, Hitze, vollen Speicher und volle Platte als Mitteilung und zeigt den Stand auf einer kleinen Seite. Im Tunnel erreichen sie nur die freigegebenen Geräte. Inhalte von Anfragen kommen nirgends vor.")
+        }
+        .confirmationDialog("Wachdienst entfernen?", isPresented: $asksToRemove) {
+            Button("Entfernen", role: .destructive) { Task { await model.removeWatch() } }
+        } message: {
+            Text("Journal, Warnungen und Kontexte laufen dann nur noch, solange die App offen ist, und kein Dienst hält ein Modell geladen.")
+        }
+    }
+}
+
+/// One switch: should what a model has read survive its reload?
+private struct ContextSection: View {
+    @Environment(AppModel.self) private var model
+    @State private var last: JournalEntry?
+
+    var body: some View {
+        Section {
+            Toggle("Gelesenen Kontext über ein Neuladen behalten",
+                   isOn: Binding(get: { model.watchSettings.keepsContexts }, set: { isOn in model.changeWatch { $0.keepsContexts = isOn } }))
+            if model.watchSettings.keepsContexts, let last {
+                LabeledContent("Zuletzt", value: "\(last.title) · \(last.time.formatted(date: .omitted, time: .shortened))")
+            }
+        } header: {
+            Text("Kontext")
+        } footer: {
+            Text("Ein neu geladenes Modell hat jede Unterhaltung vergessen und liest den Verlauf einer langen Sitzung von vorn, bei 100.000 Tokens dauert das Minuten. Mit diesem Schalter sichert der Wachdienst den gelesenen Stand, sobald eine Anfrage eine Minute zurückliegt, und holt ihn zurück, sobald das Modell wieder geladen ist. Löst erst die Anfrage selbst das Laden aus, kommt sie dem zuvor; darum hilft es am meisten zusammen mit „Warmhalten“. Die Dateien liegen in ~/llm-local/contexts und enthalten die Unterhaltungen selbst; ausschalten löscht sie. Gilt ab dem nächsten Start des Servers.")
+        }
+        .task {
+            last = await Task.detached { Journal.read(last: 200).last { $0.kind == .contextSaved || $0.kind == .contextRestored } }.value
+        }
+    }
+}
+
+/// Earlier states of the presets, each with what the change after it did.
+private struct HistorySection: View {
+    @Environment(AppModel.self) private var model
+    @State private var snapshots: [PresetHistory.Snapshot] = []
+    @State private var changes: [String: [String]] = [:]
+    @State private var chosen: PresetHistory.Snapshot?
+
+    var body: some View {
+        Section {
+            if snapshots.isEmpty {
+                Text("Noch keine Änderung aufgezeichnet.").foregroundStyle(.secondary)
+            }
+            ForEach(snapshots.prefix(8)) { snapshot in
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Stand bis \(snapshot.date.formatted(date: .abbreviated, time: .shortened))")
+                        Text((changes[snapshot.id] ?? []).joined(separator: "\n").isEmpty ? "Danach: nur Notizen geändert"
+                             : "Danach: " + (changes[snapshot.id] ?? []).joined(separator: "\n"))
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(4)
+                    }
+                    Spacer(minLength: 12)
+                    Button("Zurückholen …") { chosen = snapshot }
+                }
+            }
+        } header: {
+            Text("Verlauf der Einstellungen")
+        } footer: {
+            Text("Vor jeder Änderung an den Presets bleibt der alte Stand erhalten, die letzten \(PresetHistory.kept). Zurückholen ersetzt alle Presets durch diesen Stand; der jetzige kommt dabei selbst in den Verlauf. Pro Modell gibt es auf dessen Seite zusätzlich „Letzter funktionierender Stand“.")
+        }
+        .confirmationDialog("Diesen Stand zurückholen?", isPresented: Binding(get: { chosen != nil }, set: { if !$0 { chosen = nil } }), presenting: chosen) { snapshot in
+            Button("Zurückholen") {
+                model.restore(snapshot)
+                read()
+            }
+        } message: { snapshot in
+            Text("Alle Presets werden durch den Stand bis \(snapshot.date.formatted(date: .abbreviated, time: .shortened)) ersetzt. Der Server braucht danach einen Neustart.")
+        }
+        .task(id: model.models) { read() }
+    }
+
+    private func read() {
+        snapshots = PresetHistory.snapshots()
+        // What came after a state is the difference to the next newer one, or to the presets now.
+        var newer = (try? ModelLibrary.loadDocument()) ?? IniDocument(text: "")
+        for snapshot in snapshots.prefix(8) {
+            let document = IniDocument(text: (try? String(contentsOf: snapshot.url, encoding: .utf8)) ?? "")
+            changes[snapshot.id] = PresetHistory.changes(from: document, to: newer)
+            newer = document
+        }
+    }
+}
+
 /// One switch: should a model always be in memory?
 private struct WarmSection: View {
     var body: some View {
@@ -102,7 +226,7 @@ private struct WarmSection: View {
         } header: {
             Text("Warmhalten")
         } footer: {
-            Text("Ein Modell verlässt den Speicher nur, wenn eine Anfrage ein anderes verlangt. Nach einem Neustart oder Absturz wird das zuletzt genutzte innerhalb von 20 Sekunden wieder geladen. Zum Entladen von Hand diesen Schalter ausstellen.")
+            Text("Ein Modell verlässt den Speicher nur, wenn eine Anfrage ein anderes verlangt. Nach einem Neustart oder Absturz wird das zuletzt genutzte innerhalb von 20 Sekunden wieder geladen. Zum Entladen von Hand diesen Schalter ausstellen. Das Laden übernimmt der Wachdienst, wenn er als Dienst eingerichtet ist.")
         }
     }
 }
@@ -215,7 +339,9 @@ private struct PowerValue: View {
 }
 
 private struct EngineSection: View {
+    @Environment(AppModel.self) private var model
     let system: SystemInfo
+    @State private var isChecking = false
 
     var body: some View {
         Section {
@@ -229,12 +355,44 @@ private struct EngineSection: View {
             if let binary = Paths.serverBinary {
                 ValueRow(title: "Programm", value: binary.path)
             }
+            LabeledContent("Presets") {
+                HStack(spacing: 10) {
+                    if let report = model.engineReport {
+                        if report.isClean {
+                            Label("Passen zur Engine", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                                .help("Geprüft gegen llama.cpp \(report.version)")
+                        } else {
+                            Label(report.problems.isEmpty ? "Werkstatt passt nicht" : "\(report.problems.count) passen nicht", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        }
+                    } else {
+                        Text("Noch nicht geprüft").foregroundStyle(.secondary)
+                    }
+                    Button("Prüfen") {
+                        isChecking = true
+                        Task {
+                            await model.checkEngine()
+                            isChecking = false
+                        }
+                    }
+                    .disabled(isChecking || system.serverVersion == nil)
+                }
+            }
+            ForEach(model.engineReport?.problems ?? []) { problem in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(problem.model): \(problem.key)").font(.body.monospaced())
+                    Text(problem.reason).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if let problem = model.engineReport?.probeProblem {
+                Text(problem).font(.caption).foregroundStyle(.orange).textSelection(.enabled)
+            }
         } header: {
             Text("Engine")
         } footer: {
             Text(system.serverVersion == nil
                  ? "Installieren mit: brew install llama.cpp"
-                 : "Aktualisieren mit: brew upgrade llama.cpp. Danach den Server neu starten.")
+                 : "Aktualisieren mit: brew upgrade llama.cpp. Danach den Server neu starten. Nach jeder neuen Version hält der Wachdienst die Presets gegen die Optionen, die die Engine selbst auflistet, und meldet, was sie nicht mehr kennt.")
         }
+        .task { if model.engineReport == nil { await model.checkEngine() } }
     }
 }

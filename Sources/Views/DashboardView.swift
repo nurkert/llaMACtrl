@@ -40,6 +40,17 @@ struct DashboardView: View {
                                detail: board.system.map { $0.swapUsed > 50_000_000 ? "Auslagerung \(Self.gigabytes($0.swapUsed))" : "Keine Auslagerung" } ?? "",
                                series: board.memory,
                                ceiling: board.system.map { Double($0.memoryTotal) / 1_073_741_824 })
+                    if let sensors = board.sensors, sensors.chip != nil || sensors.power != nil {
+                        MetricCard(title: "Temperatur", symbol: "thermometer.medium", tint: .red,
+                                   value: sensors.chip.map { Self.number($0, digits: 0) } ?? "–", unit: "°C am Chip",
+                                   detail: Self.cooling(sensors),
+                                   series: board.temperature, ceiling: 110)
+                        MetricCard(title: "Leistung", symbol: "bolt.fill", tint: .yellow,
+                                   value: sensors.power.map { Self.number($0, digits: 0) } ?? "–", unit: "Watt",
+                                   detail: Self.efficiency(watts: sensors.power, speed: board.currentSpeed,
+                                                           peak: board.power.map(\.value).max()),
+                                   series: board.power, ceiling: nil)
+                    }
                 }
                 LazyVGrid(columns: narrow, spacing: 14) {
                     GaugeCard(title: "GPU-Speicher", symbol: "square.stack.3d.up", tint: .orange,
@@ -66,10 +77,24 @@ struct DashboardView: View {
             }
             .padding(20)
         }
-        .task {
-            if model.system == nil { await model.refreshSystem() }
-            await board.run(app: model)
+    }
+
+    /// "Lüfter 3.813 U/min (72 %) · SSD 61 °C"
+    static func cooling(_ sensors: SensorSample) -> String {
+        var parts: [String] = []
+        if let fan = sensors.fan {
+            let share = sensors.fanFraction.map { " (\(number($0 * 100, digits: 0)) %)" } ?? ""
+            parts.append(fan < 1 ? "Lüfter steht" : "Lüfter \(Int(fan.rounded()).formatted()) U/min\(share)")
         }
+        if let storage = sensors.storage { parts.append("SSD \(number(storage, digits: 0)) °C") }
+        return parts.isEmpty ? "Der ganze Mac, gemessen am heißesten Punkt" : parts.joined(separator: " · ")
+    }
+
+    /// While the model writes, what a token costs; else the highest draw seen.
+    static func efficiency(watts: Double?, speed: Double, peak: Double?) -> String {
+        let top = peak.map { "Spitze \(number($0, digits: 0)) W" } ?? "Der ganze Mac an der Steckdose"
+        guard let watts, watts > 0, speed > 0.5 else { return top }
+        return "\(top) · \(number(watts / speed, digits: 1)) Joule pro Token"
     }
 
     private var gpuFraction: Double? {
@@ -108,10 +133,6 @@ private struct StatusCard: View {
     let board: Dashboard
 
     private var busy: Bool { board.slots.contains(where: \.isProcessing) }
-    private var tint: Color {
-        guard model.server.state == .running else { return model.server.state.tint }
-        return model.loadedModel == nil ? .gray : busy ? .green : .blue
-    }
     private var state: String {
         guard model.server.state == .running else { return model.statusLine }
         guard model.loadedModel != nil else { return "Server läuft, kein Modell geladen" }
@@ -123,13 +144,7 @@ private struct StatusCard: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            Image(systemName: "cpu.fill")
-                .font(.system(size: 24, weight: .medium))
-                .foregroundStyle(.white)
-                .symbolEffect(.pulse, isActive: busy)
-                .frame(width: 52, height: 52)
-                .background(tint.gradient, in: .rect(cornerRadius: 14, style: .continuous))
-                .animation(.smooth, value: tint)
+            ActivityTile(activity: model.activity, size: 52)
             VStack(alignment: .leading, spacing: 5) {
                 Text(model.loadedModel?.title ?? "Kein Modell geladen").font(.title3.weight(.semibold))
                 Text(state).font(.callout).foregroundStyle(.secondary).contentTransition(.opacity)
@@ -159,8 +174,20 @@ private struct StatusCard: View {
     }
 }
 
-/// What the figures mean, in plain sentences; the most serious first.
+/// The insights on a tinted card, the way the dashboard shows them.
 private struct InsightsCard: View {
+    let insights: [Insight]
+
+    var body: some View {
+        InsightList(insights: insights)
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(InsightList.tint(insights.first?.level ?? .good).opacity(0.12), in: .rect(cornerRadius: 16, style: .continuous))
+    }
+}
+
+/// What the figures mean, in plain sentences; the most serious first.
+struct InsightList: View {
     let insights: [Insight]
 
     var body: some View {
@@ -179,9 +206,6 @@ private struct InsightsCard: View {
                 .accessibilityElement(children: .combine)
             }
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Self.tint(insights.first?.level ?? .good).opacity(0.12), in: .rect(cornerRadius: 16, style: .continuous))
         .animation(.snappy, value: insights)
     }
 
@@ -193,7 +217,7 @@ private struct InsightsCard: View {
         }
     }
 
-    private static func tint(_ level: Insight.Level) -> Color {
+    static func tint(_ level: Insight.Level) -> Color {
         switch level {
         case .good: .green
         case .note: .blue

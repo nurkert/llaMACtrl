@@ -27,10 +27,17 @@ final class AppModel {
     /// The one temporary conversation of the chat pane.
     let chat = ChatSession()
     let dashboard = Dashboard()
+    /// What the watch service goes by. The app writes the file, the service reads it.
+    private(set) var watchSettings = WatchSettings.load()
+    /// The watch loop inside the app, for a Mac where it is not set up as a login service.
+    private var ownWatch: Task<Void, Never>?
+    private(set) var engineReport = EngineReport.stored()
+    /// The workshop's one run; it lives here so that leaving the pane does not lose it.
+    let workshop = AbliterationRun()
     var errorMessage: String?
 
-    var host: String { didSet { Self.defaults.set(host, forKey: "host") } }
-    var port: Int { didSet { Self.defaults.set(port, forKey: "port") } }
+    var host: String { didSet { Self.defaults.set(host, forKey: "host"); syncWatchSoon() } }
+    var port: Int { didSet { Self.defaults.set(port, forKey: "port"); syncWatchSoon() } }
     var startsWithApp: Bool { didSet { Self.defaults.set(startsWithApp, forKey: "startsWithApp") } }
     var reachableInTunnel: Bool {
         didSet {
@@ -83,8 +90,8 @@ final class AppModel {
     var baseURL: URL { URL(string: "http://\(host):\(port)") ?? URL(string: "http://127.0.0.1:8080")! }
     var apiBaseURL: String { baseURL.appending(path: "v1").absoluteString }
     var tunnelURL: String { "http://\(tunnelAddress):\(port)/v1" }
-    var client: RouterClient { RouterClient(baseURL: baseURL, apiKey: keys.first?.value) }
-    var chatClient: ChatClient { ChatClient(baseURL: baseURL, apiKey: keys.first?.value) }
+    var client: RouterClient { RouterClient(baseURL: baseURL, apiKey: keys.first?.value, names: server.names) }
+    var chatClient: ChatClient { ChatClient(baseURL: baseURL, apiKey: keys.first?.value, names: server.names) }
     var isLocalOnly: Bool { host == "127.0.0.1" || host == "localhost" }
 
     /// The model the overview is about: the one in memory or on its way there, else the first.
@@ -120,6 +127,8 @@ final class AppModel {
         Paths.prepareRoot()
         TunnelAllowList.write(tunnelDevices)
         reload()
+        // A relaunched app no longer knows what was changed while the server ran; the files do.
+        needsRestart = ServerController.runsOlderPresets()
         await refreshSystem()
         if system?.serviceInstalled == true || system?.loginServiceInstalled == true {
             // launchd decides whether it runs; the app only watches.
@@ -129,6 +138,7 @@ final class AppModel {
             if startsWithApp, !server.state.isActive { await start() }
         }
         syncTunnel()
+        syncWatch()
     }
 
     func refreshSystem() async {
@@ -198,6 +208,7 @@ final class AppModel {
     func reload() {
         attempt {
             models = try ModelLibrary.list()
+            server.library = models
             unregistered = ModelLibrary.unregisteredFiles(known: models)
             keys = try KeyStore.load()
             piKey = KeyStore.piKey
@@ -208,22 +219,105 @@ final class AppModel {
         guard !isOptimizing else { return }
         reload()
         needsRestart = false
+        Contexts.tidy(models: models)
+        Journal.request(.start, by: "App")
         await server.start(host: host, port: port, client: client)
         syncTunnel()
     }
 
     func stop() async {
+        if let loadedModel { await Contexts.saveIdle(of: loadedModel, client: client) }
+        Journal.request(.stop, by: "App")
         tunnel.disable()
         await server.stop()
     }
 
     func restart() async {
+        Journal.request(.restart, by: "App")
         await stop()
         await start()
     }
 
+    // MARK: Watch service
+
+    /// Writes what the service needs to know, and runs the watch loop here while no service does.
+    func syncWatch() {
+        var settings = watchSettings
+        settings.host = host
+        settings.port = port
+        settings.tunnelAddress = reachableInTunnel ? tunnelAddress : ""
+        if settings != WatchSettings.load() { settings.save() }
+        watchSettings = settings
+        if WatchService.isInstalled {
+            ownWatch?.cancel()
+            ownWatch = nil
+        } else if ownWatch == nil {
+            ownWatch = Task.detached { await Watcher(keepsWarm: false).run() }
+        }
+    }
+
+    func changeWatch(_ change: (inout WatchSettings) -> Void) {
+        let before = watchSettings
+        change(&watchSettings)
+        watchSettings.save()
+        if before.keepsContexts != watchSettings.keepsContexts {
+            // The server learns its save folder at startup. Switching off removes what was kept at once.
+            Contexts.tidy(models: models, isOn: watchSettings.keepsContexts)
+            needsRestart = server.state == .running
+        }
+    }
+
+    func installWatch() async {
+        await changeSystem {
+            try WatchService.install()
+            syncWatch()
+        }
+    }
+
+    func removeWatch() async {
+        await changeSystem {
+            WatchService.remove()
+            syncWatch()
+        }
+    }
+
+    func checkEngine() async {
+        engineReport = await Task.detached { EngineCheck.run() }.value ?? engineReport
+    }
+
+    // MARK: Preset history
+
+    /// Puts an earlier state of all presets back. The state it replaces is kept in turn.
+    func restore(_ snapshot: PresetHistory.Snapshot) {
+        attempt {
+            try ModelLibrary.save(IniDocument(text: try String(contentsOf: snapshot.url, encoding: .utf8)), restoring: true)
+            configChanged()
+        }
+    }
+
+    /// The section a model last loaded with, when its preset has changed since.
+    func workingPreset(of model: LocalModel) -> String? {
+        (try? ModelLibrary.loadDocument()).flatMap { PresetHistory.working(model.id, unlike: $0) }
+    }
+
+    func restoreWorkingPreset(of model: LocalModel) {
+        attempt {
+            var document = try ModelLibrary.loadDocument()
+            guard let section = PresetHistory.working(model.id, unlike: document) else { return }
+            document.replaceSection(model.id, with: section)
+            try ModelLibrary.save(document, restoring: true)
+            configChanged()
+        }
+    }
+
     // The forwarder follows the server: it only makes sense while something answers on 127.0.0.1.
+    // Property observers run during init as well, before the watch settings exist for sure.
+    private func syncWatchSoon() {
+        Task { self.syncWatch() }
+    }
+
     func syncTunnel() {
+        syncWatchSoon()
         if reachableInTunnel, server.state == .running, !tunnelAddress.isEmpty {
             tunnel.enable(address: tunnelAddress, port: port)
         } else {
@@ -231,8 +325,15 @@ final class AppModel {
         }
     }
 
-    func load(_ model: LocalModel) async { await attemptAsync { try await client.load(model.id) } }
-    func unload(_ model: LocalModel) async { await attemptAsync { try await client.unload(model.id) } }
+    func load(_ model: LocalModel) async {
+        Journal.request(.load, subject: model.id, by: "App")
+        await attemptAsync { try await client.load(model.id) }
+    }
+    func unload(_ model: LocalModel) async {
+        await Contexts.saveIdle(of: model, client: client)
+        Journal.request(.unload, subject: model.id, by: "App")
+        await attemptAsync { try await client.unload(model.id) }
+    }
 
     func importModels(from urls: [URL]) async {
         for url in urls { await importModel(from: url) }
@@ -260,6 +361,29 @@ final class AppModel {
     func delete(_ model: LocalModel) {
         attempt {
             try ModelLibrary.delete(model)
+            configChanged()
+        }
+    }
+
+    /// Gives a model the name it goes by everywhere. Returns whether that worked.
+    @discardableResult
+    func rename(_ model: LocalModel, to name: String) -> Bool {
+        var done = false
+        attempt {
+            try ModelLibrary.rename(model, to: name)
+            configChanged()
+            // pi's default model follows the new name; the older sync script would not know to do that.
+            if !WatchService.isReplacedAgentInstalled("pi-sync") {
+                PiSync.run(models: models, port: port, renamed: (model.id, name))
+            }
+            done = true
+        }
+        return done
+    }
+
+    func removeAliases(of model: LocalModel) {
+        attempt {
+            try ModelLibrary.removeAliases(of: model)
             configChanged()
         }
     }
@@ -308,7 +432,7 @@ final class AppModel {
     }
 
     // llama-server reads keys and presets once, at startup.
-    private func configChanged() {
+    func configChanged() {
         reload()
         needsRestart = server.state == .running
     }

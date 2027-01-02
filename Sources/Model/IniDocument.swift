@@ -52,9 +52,36 @@ nonisolated struct IniDocument: Equatable {
         lines.append("")
     }
 
+    /// Gives a section another name and leaves every line in it as it is.
+    mutating func renameSection(_ name: String, to new: String) {
+        guard let range = range(of: name), !sections.contains(new) else { return }
+        lines[range.lowerBound] = "[\(new)]"
+    }
+
     mutating func removeSection(_ name: String) {
         guard let range = range(of: name) else { return }
         lines.removeSubrange(range)
+    }
+
+    /// Every setting of a section, comments left out.
+    func entries(in section: String) -> [(key: String, value: String)] {
+        guard let range = range(of: section) else { return [] }
+        return lines[range].compactMap(Self.entry)
+    }
+
+    /// A section as it stands in the file, notes included, without the blank lines after it.
+    func sectionText(_ section: String) -> String? {
+        guard let range = range(of: section) else { return nil }
+        var part = Array(lines[range])
+        while part.last?.trimmingCharacters(in: .whitespaces).isEmpty == true { part.removeLast() }
+        return part.joined(separator: "\n")
+    }
+
+    /// Puts a section back in place of the one with its name.
+    mutating func replaceSection(_ section: String, with text: String) {
+        guard let range = range(of: section) else { return }
+        let follows = range.upperBound < lines.endIndex
+        lines.replaceSubrange(range, with: text.components(separatedBy: "\n") + (follows ? [""] : []))
     }
 
     // The header line plus everything up to the next header.
